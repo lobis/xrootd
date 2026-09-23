@@ -148,3 +148,35 @@ reuse() {
     assert_line 'second=403 connects=0'
     run ! test -e "$SERVER_DATA/rw/second$N.txt"
 }
+
+@test "xrdtoken issues read, write and OAuth macaroons with the client certificate" {
+    require_plugin libXrdClHttp
+    require_commands xrdtoken
+    export XRD_PLUGINCONFDIR="$SETUP_DIR/client-plugins"
+    export X509_CERT_FILE="$CREDENTIALS/ca.pem"
+    export XRD_HTTPCLIENTCERTFILE="$CREDENTIALS/client.crt"
+    export XRD_HTTPCLIENTKEYFILE="$CREDENTIALS/client.key"
+    unset XRD_TOKEN_CLIENT_SECRET
+
+    local token
+    token=$(xrdtoken macaroon "$SERVER_HTTPS/")
+    [[ -n "$token" && -r "$XRD_LOGFILE" ]]
+    run -1 grep -Fq "$token" "$XRD_LOGFILE"
+    run -1 grep -Fq '"caveats"' "$XRD_LOGFILE"
+
+    token=$(xrdtoken macaroon --write --validity 15 "$SERVER_HTTPS/rw")
+    [[ -n "$token" ]]
+    token=$(xrdtoken macaroon --validity 5 --activity DOWNLOAD --activity LIST "$SERVER_HTTPS/")
+    [[ -n "$token" ]]
+    token=$(xrdtoken oauth-macaroon --issuer "$SERVER_HTTPS" --validity 5 "$SERVER_HTTPS/")
+    [[ -n "$token" ]]
+}
+
+@test "OAuth issuance accepts both scope and legacy scopes ending in an encoded slash" {
+    local scope
+    for scope in 'scope=DOWNLOAD%3A%2F' 'scopes=LIST%3A%2F%20DOWNLOAD%3A%2F'; do
+        https --cert "$CREDENTIALS/client.crt" --key "$CREDENTIALS/client.key" \
+            -d "grant_type=client_credentials&expire_in=300&$scope" \
+            "$SERVER_HTTPS/.oauth2/token" | jq -e '.access_token | type == "string" and length > 0'
+    done
+}

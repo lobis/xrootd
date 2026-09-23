@@ -23,6 +23,9 @@ add_bats_tests(trailers.bats)
 # The tests of the client use the XrdClHttp plugin, which only exists when
 # libcurl was found
 if(TARGET XrdClHttpObj)
+  if(TARGET xrdtoken)
+    add_bats_tests(xrdtoken.bats)
+  endif()
   add_bats_tests(dav.bats)
   add_bats_tests(errors.bats)
 
