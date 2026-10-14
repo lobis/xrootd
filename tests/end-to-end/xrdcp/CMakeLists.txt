@@ -1,3 +1,4 @@
+add_bats_tests(batch.bats)
 add_bats_tests(checksum.bats)
 add_bats_tests(integrity.bats)
 add_bats_tests(local.bats)
