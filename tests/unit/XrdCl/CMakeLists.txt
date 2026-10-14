@@ -1,5 +1,6 @@
 add_unit_tests(
   SOURCES
+    XrdClCopyBatchTest.cc
     XrdClCopyChecksumTest.cc
     XrdClEnv.cc
     XrdClJobManager.cc
