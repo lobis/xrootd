@@ -15,7 +15,7 @@ License:	LGPL-3.0-or-later AND BSD-2-Clause AND BSD-3-Clause AND curl AND MIT AN
 URL:		https://xrootd.org
 
 %if !%{with git}
-Version:	6.2.1
+Version:	6.2.2
 Source0:	https://xrootd.web.cern.ch/download/v%{version}/%{name}-%{version}.tar.gz
 %else
 %define git_version %(tar xzf %{_sourcedir}/%{name}.tar.gz -O xrootd/VERSION)
@@ -77,6 +77,7 @@ BuildRequires:	python3-sphinx
 BuildRequires:	attr
 BuildRequires:	coreutils
 BuildRequires:	curl
+BuildRequires:	diffutils
 BuildRequires:	jq
 BuildRequires:	krb5-server
 BuildRequires:	krb5-workstation
@@ -84,6 +85,8 @@ BuildRequires:	openssl
 BuildRequires:	procps-ng
 BuildRequires:	python3-pytest
 BuildRequires:	sqlite
+BuildRequires:	unzip
+BuildRequires:	zip
 %if 0%{?fedora}
 BuildRequires:	util-linux-script
 %else
@@ -118,7 +121,7 @@ Group:		System Environment/Daemons
 Requires:	%{name}-libs%{?_isa} = %{epoch}:%{version}-%{release}
 Requires:	%{name}-client%{?_isa} = %{epoch}:%{version}-%{release}
 Requires:	%{name}-server-libs%{?_isa} = %{epoch}:%{version}-%{release}
-Requires:	expect
+Requires:	util-linux
 Requires:	logrotate
 %{?sysusers_requires_compat}
 %{?systemd_requires}
@@ -695,6 +698,9 @@ fi
 %endif
 
 %changelog
+
+* Mon Nov 30 2026 Guilherme Amadio <amadio@cern.ch> - 1:6.2.2-1
+- XRootD 6.2.2
 
 * Thu Oct 29 2026 Guilherme Amadio <amadio@cern.ch> - 1:6.2.1-1
 - XRootD 6.2.1

@@ -42,6 +42,7 @@
 
 #include <fcntl.h>
 #include <fstream>
+#include <sys/stat.h>
 #ifdef __APPLE__
 #include <pthread.h>
 #else
@@ -754,8 +755,8 @@ int DumpHeader(CURL *handle, curl_infotype type, char *data, size_t size, void *
 // Trim left and right side of a string_view for space characters
 std::string_view XrdClHttp::trim_view(const std::string_view &input_view) {
     auto view = XrdClHttp::ltrim_view(input_view);
-    for (size_t idx = 0; idx < input_view.size(); idx++) {
-        if (!isspace(view[view.size() - 1 - idx])) {
+    for (size_t idx = 0; idx < view.size(); idx++) {
+        if (!isspace(static_cast<unsigned char>(view[view.size() - 1 - idx]))) {
             return view.substr(0, view.size() - idx);
         }
     }
@@ -765,11 +766,41 @@ std::string_view XrdClHttp::trim_view(const std::string_view &input_view) {
 // Trim the left side of a string_view for space
 std::string_view XrdClHttp::ltrim_view(const std::string_view &input_view) {
     for (size_t idx = 0; idx < input_view.size(); idx++) {
-        if (!isspace(input_view[idx])) {
+        if (!isspace(static_cast<unsigned char>(input_view[idx]))) {
             return input_view.substr(idx);
         }
     }
     return "";
+}
+
+std::pair<std::string, std::string>
+XrdClHttp::DefaultCertificateAuthorities() {
+    auto env = XrdCl::DefaultEnv::GetEnv();
+    std::string ca_file;
+    if (!env->GetString("HttpCertFile", ca_file) || ca_file.empty()) {
+        char *x509_ca_file = getenv("X509_CERT_FILE");
+        if (x509_ca_file) {
+            ca_file = std::string(x509_ca_file);
+        }
+    }
+    std::string ca_dir;
+    if (!env->GetString("HttpCertDir", ca_dir) || ca_dir.empty()) {
+        char *x509_ca_dir = getenv("X509_CERT_DIR");
+        if (x509_ca_dir) {
+            ca_dir = std::string(x509_ca_dir);
+        }
+    }
+    if (ca_dir.empty() && ca_file.empty()) {
+        // Grid CA packages install hashed certificates here. Preserve explicit
+        // trust settings and libcurl's normal CA bundle on other systems.
+        constexpr auto grid_ca_dir = "/etc/grid-security/certificates";
+        struct stat info;
+        if (stat(grid_ca_dir, &info) == 0 && S_ISDIR(info.st_mode)
+            && access(grid_ca_dir, R_OK | X_OK) == 0) {
+            ca_dir = grid_ca_dir;
+        }
+    }
+    return {ca_file, ca_dir};
 }
 
 void
@@ -780,23 +811,9 @@ XrdClHttp::ConfigureHandle(CURL *curl, bool verbose) {
     if (verbose)
         curl_easy_setopt(curl, CURLOPT_VERBOSE, 1L);
 
-    auto env = XrdCl::DefaultEnv::GetEnv();
-    std::string ca_file;
-    if (!env->GetString("HttpCertFile", ca_file) || ca_file.empty()) {
-        char *x509_ca_file = getenv("X509_CERT_FILE");
-        if (x509_ca_file) {
-            ca_file = std::string(x509_ca_file);
-        }
-    }
+    auto [ca_file, ca_dir] = DefaultCertificateAuthorities();
     if (!ca_file.empty()) {
         curl_easy_setopt(curl, CURLOPT_CAINFO, ca_file.c_str());
-    }
-    std::string ca_dir;
-    if (!env->GetString("HttpCertDir", ca_dir) || ca_dir.empty()) {
-        char *x509_ca_dir = getenv("X509_CERT_DIR");
-        if (x509_ca_dir) {
-            ca_dir = std::string(x509_ca_dir);
-        }
     }
     if (!ca_dir.empty()) {
         curl_easy_setopt(curl, CURLOPT_CAPATH, ca_dir.c_str());
