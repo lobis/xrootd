@@ -33,6 +33,7 @@
 #include <cerrno>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace {
 class ReadHandler : public XrdCl::ResponseHandler {
@@ -70,7 +71,11 @@ public:
 
 TEST(CurlReadOpTest, PreservesHttpErrorsAtNonzeroOffset)
 {
-  for (int code : {401, 403, 404, 424, 500}) {
+  const std::pair<int, uint32_t> errors[] = {
+    {401, kXR_NotAuthorized}, {403, kXR_NotAuthorized}, {404, kXR_NotFound},
+    {424, kXR_InvalidRequest}, {500, kXR_IOError}
+  };
+  for (const auto &[code, expected] : errors) {
     SCOPED_TRACE(code);
     ReadHandler handler;
     std::array<char, 4> buffer{'?', '?', '?', '?'};
@@ -86,9 +91,8 @@ TEST(CurlReadOpTest, PreservesHttpErrorsAtNonzeroOffset)
     ASSERT_EQ(handler.calls, 1);
     ASSERT_TRUE(handler.status);
     EXPECT_FALSE(handler.status->IsOK());
-    auto expected = XrdClHttp::HTTPStatusConvert(code);
-    EXPECT_EQ(handler.status->code, expected.first);
-    EXPECT_EQ(handler.status->errNo, expected.second);
+    EXPECT_EQ(handler.status->code, XrdCl::errErrorResponse);
+    EXPECT_EQ(handler.status->errNo, expected);
     EXPECT_TRUE(op.HasFailed());
   }
 }
