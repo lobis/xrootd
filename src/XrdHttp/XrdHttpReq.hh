@@ -120,6 +120,10 @@ private:
 
   // Whether transfer encoding was requested.
   bool m_transfer_encoding_chunked{false};
+  // The request has a chunked body, and the parser did not read its last
+  // chunk. X-Transfer-Status sets m_transfer_encoding_chunked, but only for
+  // the response.
+  bool m_chunked_body{false};
   long long m_current_chunk_offset;
   long long m_current_chunk_size;
 
@@ -163,6 +167,16 @@ private:
   ///  -1->error
   int PostProcessHTTPReq(bool final = false);
 
+  /// The result of a callback of the bridge, from the result of
+  /// PostProcessHTTPReq(). Resets the request when it ended. Returns false
+  /// when the bridge must close the link: the result was -1, or the response
+  /// had "Connection: Close".
+  bool BridgeResult(int rc);
+
+  /// Send 501 (Not Implemented) for a method which the server does not
+  /// support (RFC 9110 section 15.6.2). Returns as ProcessHTTPReq().
+  int NotImplemented();
+
   // Parse a resource string, typically a filename, setting the resource field and the opaque data
   void parseResource(char *url);
 
@@ -205,6 +219,10 @@ private:
   int prepareChecksumQuery(XrdHttpChecksumHandler::XrdHttpChecksumRawPtr & outCksum, XrdOucString & outResourceDigestOpaque);
 
 public:
+  /// True if the request has a chunked body (Transfer-Encoding: chunked),
+  /// and the parser did not read its last chunk
+  bool chunkedBody() const { return m_chunked_body; }
+
   XrdHttpReq(XrdHttpProtocol *protinstance, const XrdHttpReadRangeHandler::Configuration &rcfg) :
       readRangeHandler(rcfg), closeAfterError(false), keepalive(true) {
 
@@ -293,6 +311,8 @@ public:
   bool                      closeAfterError;
 
   bool keepalive;
+  /// A Connection header line of the request has the close option
+  bool connectionClose{false};
   ssize_t length;  // Total size from client for PUT; total length of response TO client for GET.
   bool length_seen{false};  // Set once a Content-Length header has been accepted (RFC 7230 §3.3.3 rule 4).
   int depth;
@@ -481,15 +501,18 @@ public:
   );
 
   //-----------------------------------------------------------------------------
-  //! Redirect the client to another host:port.
+  //! Redirect the client to another host:port (or absolute URL).
   //!
   //! The Redir() method is called when the client must be redirected to another
   //! host.
   //!
   //! @param  info    the context associated with the result.
-  //! @param  port    the port number in host byte format.
-  //! @param  hname   the DNS name of the host or IP address is IPV4 or IPV6
-  //!                 format (i.e. "n.n.n.n" or "[ipv6_addr]").
+  //! @param  port    destination port in host byte order; when port < 0 and
+  //!                 hname is an absolute URL (`scheme://…`), Location is that
+  //!                 URL as-is (path included) and the original resource is
+  //!                 not appended. Otherwise Location is built as
+  //!                 http(s)://hname[:port]<resource>.
+  //! @param  hname   DNS name / IP, or absolute URL when port < 0.
   //!
   //! @return true    continue normal processing.
   //!         false   terminate the bridge and close the link.

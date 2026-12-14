@@ -21,6 +21,7 @@ class XrdOucStream;
 class XrdSfsFile;
 class XrdSfsFileSystem;
 class XrdXrootdTpcMon;
+class XrdXrootdXPath;
 typedef void CURL;
 
 namespace TPC {
@@ -82,6 +83,11 @@ private:
         std::string remote;
         std::string name;
         std::string clID;
+        // Keeps the shared CA/CRL store alive for the duration of the transfer.
+        // Declared here, rather than alongside the curl handle, so that it outlives
+        // every handle the request creates -- including the duplicates that
+        // multi-stream transfers make, which inherit the pointer to this record.
+        std::shared_ptr<X509_STORE> ca_store;
         static XrdXrootdTpcMon* tpcMonitor;
         timeval     begT;
         off_t bytes_transferred;
@@ -102,8 +108,16 @@ private:
     static std::string GetAuthz(XrdHttpExtReq &req);
 
     // Configure curl handle's CA settings.  The CA files present here should
-    // be valid for the lifetime of the process.
-    void ConfigureCurlCA(CURL *curl);
+    // be valid for the lifetime of the process.  The record takes a reference to
+    // the shared CA store, so it must outlive the curl handle.
+    //
+    // Returns false if no trust anchors could be configured, in which case the
+    // transfer must be failed: letting it proceed would leave libcurl verifying
+    // against its built-in default CA bundle instead of the configured one.
+    bool ConfigureCurlCA(CURL *curl, TPCLogRecord &rec);
+
+    // Configure the minimum transfer rate and the permitted time below it.
+    void ConfigureCurlLowSpeed(CURL *curl);
 
     // Redirect the transfer according to the contents of an XrdOucErrInfo object.
     int RedirectTransfer(CURL *curl, const std::string &redirect_resource, XrdHttpExtReq &req,
@@ -175,6 +189,8 @@ private:
     bool m_desthttps;
     bool m_fixed_route;  // If 'true' the Destination IP in an HTTP-TPC is forced to be the same as the IP used to contact the server
                            // when 'false' any IP available can be selected
+    long m_low_speed_limit; // Minimum transfer rate in bytes per second; zero disables the check.
+    long m_low_speed_time; // Time the transfer may remain below m_low_speed_limit before it is aborted.
     int m_timeout; // the 'timeout interval'; if no bytes have been received during this time period, abort the transfer.
     int m_first_timeout; // the 'first timeout interval'; the amount of time we're willing to wait to get the first byte.
                          // Unless explicitly specified, this is 2x the timeout interval.
@@ -184,16 +200,23 @@ private:
     static uint64_t m_monid;
     XrdSysError m_log;
     XrdSfsFileSystem *m_sfs;
+    XrdXrootdXPath *m_exports{nullptr}; // The exported paths of the xrootd protocol
     std::shared_ptr<XrdTlsTempCA> m_ca_file;
 
-    // 16 blocks in flight at 16 MB each, meaning that there will be up to 256MB
-    // in flight; this is equal to the bandwidth delay product of a 200ms transcontinental
-    // connection at 10Gbps.
-    static const int m_pipelining_multiplier = 16;
+    // 16 buffers of a block (16 MB) for each stream. Each stream transfers one
+    // block at a time, and waits one round trip between its blocks. The blocks
+    // of the streams arrive out of order, and the buffers keep the data which
+    // arrives before the data in front of it is written.
+    static const int m_buffers_per_stream = 16;
 
     bool usingEC; // indicate if XrdEC is used
 
     static bool allowMissingCRL;
+
+    // Whether the libcurl we are linked against supports CURLOPT_SSL_CTX_FUNCTION,
+    // which only its OpenSSL-family TLS backends do.  Probed once at configuration
+    // time because without it the shared CA store cannot be installed.
+    bool m_sslctx_supported{false};
 
     // Time to connect the curl socket to the remote server uses the linux's default value
     // of 60 seconds

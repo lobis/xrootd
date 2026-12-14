@@ -491,7 +491,7 @@ namespace XrdCl
       //! Perform the changes to the original request needed by the redirect
       //! procedure - allocate new streamid, append redirection data and such
       //------------------------------------------------------------------------
-      Status RewriteRequestRedirect( const URL &newUrl );
+      Status RewriteRequestRedirect( const URL &newUrl, std::string &opath );
 
       //------------------------------------------------------------------------
       //! Some requests need to be rewritten also after getting kXR_wait - sigh
@@ -601,6 +601,9 @@ namespace XrdCl
 
       inline static size_t NbPgPerRsp( uint64_t offset, uint32_t dlen )
       {
+        // a response at the end of the file can have no data, thus no page
+        if( dlen == 0 )
+          return 0;
         uint32_t pgcnt = 0;
         uint32_t remainder = offset % XrdSys::PageSize;
         if( remainder > 0 )

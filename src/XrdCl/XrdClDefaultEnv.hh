@@ -21,10 +21,12 @@
 
 #include "XrdSys/XrdSysPthread.hh"
 #include "XrdCl/XrdClEnv.hh"
-#include "XrdVersion.hh"
 
 class XrdOucPinLoader;
 struct EnvInitializer;
+
+//! DefaultEnv has StopAtExit() and IsStoppedAtExit()
+#define XRDCL_HAS_STOP_AT_EXIT 1
 
 namespace XrdCl
 {
@@ -57,10 +59,7 @@ namespace XrdCl
       //------------------------------------------------------------------------
       //! Get client version
       //------------------------------------------------------------------------
-      inline static std::string GetVersion()
-      {
-        return XrdVERSION;
-      }
+      static std::string GetVersion();
 
       //------------------------------------------------------------------------
       //! Get default client environment
@@ -157,6 +156,23 @@ namespace XrdCl
       //! Re-initialize the logging
       //------------------------------------------------------------------------
       static void ReInitializeLogging();
+
+      //------------------------------------------------------------------------
+      //! Stop the threads of the client before the end of the process
+      //!
+      //! The client calls it in an exit handler of the C library. Call it
+      //! before, if the callbacks of the client need a runtime which ends
+      //! before the exit handlers of the C library, for example the Python
+      //! interpreter. After the call, new requests fail at once with
+      //! errInvalidOp. The call does not start the client threads when they
+      //! did not start yet.
+      //------------------------------------------------------------------------
+      static void StopAtExit();
+
+      //------------------------------------------------------------------------
+      //! @return true after StopAtExit()
+      //------------------------------------------------------------------------
+      static bool IsStoppedAtExit();
 
     private:
 

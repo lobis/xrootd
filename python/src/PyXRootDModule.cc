@@ -48,8 +48,10 @@ namespace PyXRootD
       // Ths XRootD Env
       { "EnvPutString_cpp",     EnvPutString_cpp,     METH_VARARGS, "Puts a string into XrdCl environment." },
       { "EnvGetString_cpp",     EnvGetString_cpp,     METH_VARARGS, "Gets a string from XrdCl environment." },
+      { "EnvDelString_cpp",     EnvDelString_cpp,     METH_VARARGS, "Deletes a string from XrdCl environment." },
       { "EnvPutInt_cpp",        EnvPutInt_cpp,        METH_VARARGS, "Puts an int into XrdCl environment." },
       { "EnvGetInt_cpp",        EnvGetInt_cpp,        METH_VARARGS, "Gets an int from XrdCl environment." },
+      { "EnvDelInt_cpp",        EnvDelInt_cpp,        METH_VARARGS, "Deletes an int from XrdCl environment." },
       { "XrdVersion_cpp",       XrdVersion_cpp,       METH_VARARGS, "Get the XRootD client version." },
       { "EnvGetDefault_cpp",    EnvGetDefault_cpp,    METH_VARARGS, "Get default values from XrdCl environment" },
       { "SetLogLevel_cpp",      SetLogLevel_cpp,      METH_VARARGS, "Set XrdCl log level" },
@@ -78,6 +80,15 @@ namespace PyXRootD
   //----------------------------------------------------------------------------
   PyMODINIT_FUNC PyInit_client( void )
   {
+#if PY_VERSION_HEX < 0x03070000
+    //--------------------------------------------------------------------------
+    // The threads of the client call PyGILState_Ensure() for the callbacks.
+    // Before Python 3.7, the global interpreter lock exists only after this
+    // call or the start of a Python thread.
+    //--------------------------------------------------------------------------
+    PyEval_InitThreads();
+#endif
+
     FileSystemType.tp_new = PyType_GenericNew;
     if ( PyType_Ready( &FileSystemType ) < 0 ) {
       return NULL;

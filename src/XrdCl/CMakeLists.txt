@@ -9,6 +9,7 @@ add_library(XrdCl SHARED
                                  XrdClConstants.hh
   XrdClEnv.cc                    XrdClEnv.hh
   XrdClDefaultEnv.cc             XrdClDefaultEnv.hh
+  XrdClRestricted.cc             XrdClRestricted.hh
   XrdClURL.cc                    XrdClURL.hh
   XrdClStatus.cc                 XrdClStatus.hh
   XrdClSocket.cc                 XrdClSocket.hh
@@ -17,6 +18,7 @@ add_library(XrdCl SHARED
   XrdClPollerFactory.cc          XrdClPollerFactory.hh
   XrdClPollerBuiltIn.cc          XrdClPollerBuiltIn.hh
   XrdClPostMaster.cc             XrdClPostMaster.hh
+                                 XrdClStopAtExit.hh
                                  XrdClPostMasterInterfaces.hh
   XrdClChannel.cc                XrdClChannel.hh
   XrdClStream.cc                 XrdClStream.hh
@@ -37,6 +39,7 @@ add_library(XrdCl SHARED
   XrdClCopyProcess.cc            XrdClCopyProcess.hh
   XrdClClassicCopyJob.cc         XrdClClassicCopyJob.hh
   XrdClThirdPartyCopyJob.cc      XrdClThirdPartyCopyJob.hh
+  XrdClThirdPartyCopyPlugIn.cc   XrdClThirdPartyCopyPlugIn.hh
   XrdClAsyncSocketHandler.cc     XrdClAsyncSocketHandler.hh
   XrdClChannelHandlerList.cc     XrdClChannelHandlerList.hh
   XrdClForkHandler.cc            XrdClForkHandler.hh

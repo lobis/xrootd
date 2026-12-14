@@ -41,7 +41,6 @@
 #include "XrdCrypto/XrdCryptoX509Chain.hh"
 #include "XrdCrypto/XrdCryptosslAux.hh"
 #include "XrdCrypto/XrdCryptosslX509Crl.hh"
-#include "XrdVersion.hh"
 
 #include "XrdTlsTempCA.hh"
 
@@ -58,6 +57,37 @@ static uint64_t monotonic_time_s() {
   struct timespec tp;
   clock_gettime(CLOCK_MONOTONIC, &tp);
   return tp.tv_sec + (tp.tv_nsec >= 500000000);
+}
+
+// Transfer one byte, retrying only when the call was interrupted.
+// A successful write must not be repeated: the caller has no reader draining
+// the pipe in a loop, so extra bytes fill it and the next write blocks forever.
+static int WriteByte(int fd)
+{
+    char indicator = '1';
+    int rval;
+    do {
+        rval = write(fd, &indicator, 1);
+    } while (rval == -1 && errno == EINTR);
+    return rval;
+}
+
+static int ReadByte(int fd)
+{
+    char indicator;
+    int rval;
+    do {
+        rval = read(fd, &indicator, 1);
+    } while (rval == -1 && errno == EINTR);
+    return rval;
+}
+
+static void CloseFd(int &fd)
+{
+    if (fd >= 0) {
+        close(fd);
+        fd = -1;
+    }
 }
 
 /**
@@ -91,7 +121,7 @@ public:
      * tempfile.
      *
      * The fname argument is used solely for debugging.
-     * 
+     *
      * Returns true on success.
      */
     bool processFile(file_smart_ptr &fd, const std::string &fname);
@@ -333,9 +363,10 @@ XrdTlsTempCA::TempCAGuard::TempCAGuard(int ca_fd, int crl_fd, const std::string 
     {}
 
 
-XrdTlsTempCA::XrdTlsTempCA(XrdSysError *err, std::string ca_dir)
+XrdTlsTempCA::XrdTlsTempCA(XrdSysError *err, std::string ca_dir, bool build_store)
     : m_log(*err),
-      m_ca_dir(ca_dir)
+      m_ca_dir(ca_dir),
+      m_build_store(build_store)
 {
     // Setup communication pipes; we write one byte to the child to tell it to shutdown;
     // it'll write one byte back to acknowledge before our destructor exits.
@@ -361,25 +392,89 @@ XrdTlsTempCA::XrdTlsTempCA(XrdSysError *err, std::string ca_dir)
         m_log.Emsg("XrdTlsTempCA", "Failed to launch CA monitoring thread");
         m_ca_file.reset();
         m_crl_file.reset();
+        return;
     }
+    m_maintenance_started = true;
 }
 
 
 XrdTlsTempCA::~XrdTlsTempCA()
 {
-    char indicator[1];
-    if (m_maintenance_pipe_w >= 0) {
-        indicator[0] = '1';
-        int rval;
-        do {rval = write(m_maintenance_pipe_w, indicator, 1);} while (rval != -1 || errno == EINTR);
-        if (m_maintenance_thread_pipe_r >= 0) {
-            do {rval = read(m_maintenance_thread_pipe_r, indicator, 1);} while (rval != -1 || errno == EINTR);
-            close(m_maintenance_thread_pipe_r);
-            close(m_maintenance_thread_pipe_w);
-        }
-        close(m_maintenance_pipe_r);
-        close(m_maintenance_pipe_w);
+    // The maintenance thread is detached. When it was started, ask it to leave
+    // and wait for its ack before closing the pipes. Skip that when startup
+    // failed before the thread existed: nothing would ever write the ack, and
+    // the read would block for the rest of the process.
+    if (m_maintenance_started) {
+        WriteByte(m_maintenance_pipe_w);
+        ReadByte(m_maintenance_thread_pipe_r);
     }
+
+    CloseFd(m_maintenance_pipe_r);
+    CloseFd(m_maintenance_pipe_w);
+    CloseFd(m_maintenance_thread_pipe_r);
+    CloseFd(m_maintenance_thread_pipe_w);
+}
+
+
+std::shared_ptr<X509_STORE>
+XrdTlsTempCA::BuildCAStore(const std::string &ca_fname, const std::string &crl_fname,
+                          bool use_crls)
+{
+    std::shared_ptr<X509_STORE> store(X509_STORE_new(), &X509_STORE_free);
+    if (!store) {
+        m_log.Emsg("TempCA", "Failed to allocate a certificate store");
+        return nullptr;
+    }
+
+    if (1 != X509_STORE_load_locations(store.get(), ca_fname.c_str(), nullptr)) {
+        m_log.Emsg("TempCA", "Failed to load the CA bundle into the certificate store",
+                   ca_fname.c_str());
+        return nullptr;
+    }
+
+    // The verification flags below mirror what libcurl applies when it is handed
+    // these same files through CURLOPT_CAINFO / CURLOPT_CRLFILE; see
+    // ossl_populate_x509_store() in its lib/vtls/openssl.c.  Consumers install this
+    // store in place of the one libcurl built, so any flag left out here is lost.
+    unsigned long x509flags;
+
+    if (use_crls) {
+        X509_LOOKUP *lookup = X509_STORE_add_lookup(store.get(), X509_LOOKUP_file());
+        if (!lookup) {
+            m_log.Emsg("TempCA", "Failed to add a file lookup to the certificate store");
+            return nullptr;
+        }
+        if (X509_load_crl_file(lookup, crl_fname.c_str(), X509_FILETYPE_PEM) <= 0) {
+            m_log.Emsg("TempCA", "Failed to load the CRL bundle into the certificate store",
+                       crl_fname.c_str());
+            return nullptr;
+        }
+        x509flags = X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL;
+    } else {
+        // Treat non-self-signed certificates in the store as trust anchors, so that
+        // a server can be verified from an intermediate alone.  This is not an
+        // OpenSSL default, but libcurl enables it unless asked not to, so leaving it
+        // out would reject chains that are accepted today.  It is deliberately not
+        // combined with CRL checking, which OpenSSL does not support:
+        // https://github.com/openssl/openssl/issues/5081
+        x509flags = X509_V_FLAG_PARTIAL_CHAIN;
+    }
+
+    X509_STORE_set_flags(store.get(), x509flags);
+
+    // Purely an optimization; OpenSSL sorts the store itself when it needs to.
+    // Adding objects to a store leaves its lookup stack unsorted, and OpenSSL
+    // sorts lazily on first use -- under a write lock, while every other thread
+    // verifying against this store waits.  Sorting here means the concurrent
+    // verifications that follow a reload only ever need the read lock.
+    // OpenSSL 4.0 keeps the objects in a hash table and looks them up under the
+    // read lock without a sort. There, X509_STORE_get0_objects() is deprecated,
+    // and it would also move the objects from the hash table back to a stack.
+#if OPENSSL_VERSION_NUMBER < 0x40000000L
+    sk_X509_OBJECT_sort(X509_STORE_get0_objects(store.get()));
+#endif
+
+    return store;
 }
 
 
@@ -414,6 +509,7 @@ XrdTlsTempCA::Maintenance()
     }
 
     struct dirent *result;
+    bool atLeastOneCRLFound = false;
     errno = 0;
     {
       CASet ca_builder(new_file->getCAFD(), m_log);
@@ -459,17 +555,57 @@ XrdTlsTempCA::Maintenance()
       if (!crl_builder.processCRLWithCriticalExt()) {
         m_log.Emsg("Maintenance", "Failed to insert CRLs with critical extension for CRLs", result->d_name);
       }
-      m_atLeastOneCRLFound = crl_builder.atLeastOneValidCRLFound();
+      atLeastOneCRLFound = crl_builder.atLeastOneValidCRLFound();
     }
 
     if (!new_file->commit()) {
-        m_log.Emsg("Maintenance", "Failed to finalize new CA / CRL files");
+        int rc = errno;
+        m_log.Emsg("Maintenance", "Failed to finalize new CA / CRL files:", strerror(rc));
         return false;
     }
     //m_log.Emsg("Maintenance", "Successfully created CA and CRL files", new_file->getCAFilename().c_str(),
     //    new_file->getCRLFilename().c_str());
-    m_ca_file.reset(new std::string(new_file->getCAFilename()));
-    m_crl_file.reset(new std::string(new_file->getCRLFilename()));
+    const std::string ca_fname = new_file->getCAFilename();
+    const std::string crl_fname = new_file->getCRLFilename();
+
+    std::shared_ptr<X509_STORE> new_store;
+    if (m_build_store) {
+        // An empty CRL bundle makes every verification fail, so CRL checking is only
+        // enabled once we know at least one CRL was written out.
+        // See https://github.com/xrootd/xrootd/issues/1543
+        struct stat crl_stat;
+        const bool use_crls = atLeastOneCRLFound
+                           && !stat(crl_fname.c_str(), &crl_stat)
+                           && crl_stat.st_size > 0;
+        if (!use_crls) {
+            std::stringstream ss;
+            ss << "No valid CRL file has been found in the file " << crl_fname
+               << ". Disabling CRL checking.";
+            m_log.Emsg("Maintenance", ss.str().c_str());
+        }
+
+        // Parse the bundles once here rather than once per consumer.  This is the
+        // expensive part of a reload, so it is deliberately done before taking the
+        // lock that publishes the result.
+        new_store = BuildCAStore(ca_fname, crl_fname, use_crls);
+        if (!new_store) {
+            // Deliberately publish nothing and let the maintenance thread retry on
+            // the short interval, leaving consumers on the previous store.  The
+            // tempting alternative -- carrying on and letting each consumer load the
+            // bundles for itself -- silently reinstates the per-transfer parsing that
+            // this store exists to avoid, turning a CA refresh problem into memory
+            // exhaustion.  See https://github.com/xrootd/xrootd/issues/2873
+            m_log.Emsg("Maintenance", "Failed to build the certificate store; "
+                                      "retaining the previously loaded CAs and CRLs");
+            return false;
+        }
+    }
+
+    XrdSysMutexHelper lock(m_mutex);
+    m_ca_file.reset(new std::string(ca_fname));
+    m_crl_file.reset(new std::string(crl_fname));
+    m_atLeastOneCRLFound = atLeastOneCRLFound;
+    m_ca_store = std::move(new_store);
 
     return true;
 }
@@ -483,33 +619,37 @@ void *XrdTlsTempCA::MaintenanceThread(void *myself_raw)
    auto next_update = now + m_update_interval;
    while (true) {
        now = monotonic_time_s();
-       auto remaining = next_update - now;
+       // Once the deadline has passed, next_update - now wraps: both are
+       // unsigned. A negative poll() timeout waits until the pipe is
+       // readable, so a missed deadline would stop reloads until shutdown.
+       int timeout_ms = 0;
+       if (now < next_update)
+           timeout_ms = static_cast<int>((next_update - now) * 1000);
        struct pollfd fds;
        fds.fd = myself->m_maintenance_pipe_r;
        fds.events = POLLIN;
-       auto rval = poll(&fds, 1, remaining*1000);
+       int rval = poll(&fds, 1, timeout_ms);
        if (rval == -1) {
-           if (rval == EINTR) continue;
-           else break;
-       } else if (rval == 0) { // timeout!  Let's run maintenance.
+           if (errno == EINTR) continue;
+           myself->m_log.Emsg("Maintenance", "Failed to poll for events from parent object:", strerror(errno));
+           break;
+       }
+       if (rval == 0) { // timeout!  Let's run maintenance.
            if (myself->Maintenance()) {
                next_update = monotonic_time_s() + m_update_interval;
            } else {
                next_update = monotonic_time_s() + m_update_interval_failure;
            }
-       } else { // FD ready; let's shutdown
-           if (fds.revents & POLLIN) {
-               char indicator[1];
-               do {rval = read(myself->m_maintenance_pipe_r, indicator, 1);} while (rval != -1 || errno == EINTR);
-           }
+           continue;
        }
+       // Parent asked us to exit. Read the single signal byte and leave;
+       // reading until an error blocks, because the parent does not close
+       // its write end until after it has seen our ack.
+       if (fds.revents & POLLIN)
+           ReadByte(myself->m_maintenance_pipe_r);
+       break;
    }
-   if (errno) {
-       myself->m_log.Emsg("Maintenance", "Failed to poll for events from parent object");
-   }
-   char indicator = '1';
-   int rval;
-   do {rval = write(myself->m_maintenance_thread_pipe_w, &indicator, 1);} while (rval != -1 || errno == EINTR);
 
+   WriteByte(myself->m_maintenance_thread_pipe_w);
    return nullptr;
 }

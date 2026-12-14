@@ -1176,10 +1176,10 @@ int XrdSecProtocolpwd::Authenticate(XrdSecCredentials *cred,
    EPNAME("Authenticate");
 
    //
-   // If cred buffer is two small or empty assume host protocol
+   // An incomplete first message is an authentication failure, not host auth.
    if (cred->size <= (int)XrdSecPROTOIDLEN || !cred->buffer) {
-      strncpy(Entity.prot, "host", sizeof(Entity.prot));
-      return 0;
+      return ErrS(String("none"), ei, 0, 0, 0, kPWErrNoCreds,
+                  "incomplete authentication credentials");
    }
 
    // Handshake vars container must be initialized at this point
@@ -1990,6 +1990,16 @@ int XrdSecProtocolpwd::ParseCrypto(XrdSutBuffer *buf)
       while ((from = clist.tokenize(hs->CryptoMod, from, '|')) != -1) {
          // Check this module
          if (hs->CryptoMod.length()) {
+            // A server uses only the modules of its configuration: the list
+            // comes from the client
+            if (srvMode) {
+               int i = 0;
+               while (i < ncrypt && hs->CryptoMod != cryptName[i]) i++;
+               if (i >= ncrypt) {
+                  DEBUG("module not in the configuration: skip");
+                  continue;
+               }
+            }
             // Load the crypto factory
             if ((hs->CF = XrdCryptoFactory::GetCryptoFactory(hs->CryptoMod.c_str()))) {
                int fid = hs->CF->ID();
@@ -2057,7 +2067,7 @@ bool XrdSecProtocolpwd::CheckCreds(XrdSutBucket *creds, int ctype)
       tmps->SetBuf(hs->Pent->buf1.buf, hs->Pent->buf1.len);
       //
       // Save input bucket if creds have to be kept
-      if (KeepCreds) {
+      if (KeepCreds && cbuf) {
          memcpy(cbuf, "pwd:", 4);
          memcpy(cbuf+4, creds->buffer, creds->size);
       }
@@ -2084,7 +2094,7 @@ bool XrdSecProtocolpwd::CheckCreds(XrdSutBucket *creds, int ctype)
       // Compare
       if (!strncmp(pass_crypt, hs->Pent->buf1.buf, hs->Pent->buf1.len + 1))
          match = 1;
-      if (match && KeepCreds) {
+      if (match && KeepCreds && cbuf) {
          memcpy(cbuf, "cpt:", 4);
          memcpy(cbuf+4, creds->buffer, creds->size);
          creds->SetBuf(cbuf, len);

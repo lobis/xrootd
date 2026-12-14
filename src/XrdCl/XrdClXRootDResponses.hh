@@ -557,8 +557,11 @@ namespace XrdCl
       {
         char ts[256];
         time_t modTime = time;
-        tm *t = gmtime( &modTime );
-        strftime( ts, 255, "%F %T", t );
+        tm t;
+        // gmtime_r() fails for a time whose year does not fit in an int
+        if( !gmtime_r( &modTime, &t ) )
+          return std::to_string( time );
+        strftime( ts, sizeof( ts ), "%F %T", &t );
         return ts;
       }
 

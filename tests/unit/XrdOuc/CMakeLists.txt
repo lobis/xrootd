@@ -1,0 +1,9 @@
+add_unit_tests(
+  SOURCES
+    XrdOucCRCCombine.cc
+    XrdOucHashVal.cc
+    XrdOucString.cc
+    XrdOucUtils.cc
+  LIBRARIES
+    XrdUtils
+)

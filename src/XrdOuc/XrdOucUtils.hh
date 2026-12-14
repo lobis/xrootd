@@ -36,6 +36,7 @@
 #include <unordered_set>
 #include <vector>
 #include <cstdint>
+#include <functional>
 
 class XrdSysError;
 class XrdOucString;
@@ -58,11 +59,11 @@ static bool  endsWith(const char *text, const char *ending, int endlen);
 static char *eText(int rc, char *eBuff, int eBlen);
 
 static int   doIf(XrdSysError *eDest, XrdOucStream &Config,
-                  const char *what, const char *hname, 
+                  const char *what, const char *hname,
                                     const char *nname, const char *pname);
 
 static bool  findPgm(const char *pgm, XrdOucString& path);
- 
+
 static int   fmtBytes(long long val, char *buff, int bsz);
 
 /**
@@ -124,10 +125,12 @@ static bool  parseLib(XrdSysError &eDest, XrdOucStream &Config,
 
 static char *parseHome(XrdSysError &eDest, XrdOucStream &Config, int &mode);
 
+static void  Random(unsigned char* buff, unsigned int inblen);
+
 static int   ReLink(const char *path, const char *target, mode_t mode=0);
 
 static void  Sanitize(char *instr, char subc='_');
- 
+
 static char *subLogfn(XrdSysError &eDest, const char *inst, char *logfn);
 
 static void  toLower(char *str);
@@ -146,6 +149,31 @@ const char  *ValPath(const char *path, mode_t allow, bool isdir);
 static bool PidFile(XrdSysError &eDest, const char *path);
 
 static int getModificationTime(const char * path, time_t & modificationTime);
+
+static std::string JoinUrl(const std::string &base, const std::string &path);
+
+static std::string NormalizePath(const std::string &path);
+
+// Split a path at its first '?', in place: a '\0' replaces the '?', and
+// opaque points to the text after it, or is null when there is no text.
+// Return true when the path is absolute and has a ".." component. This is the
+// check of the path of a native request.
+static bool rpCheck(char *path, char **opaque);
+
+// Remove the duplicate slashes and the "." components of an absolute path, in
+// place. A path that is not absolute does not change. Return the length of
+// the path after the change.
+static size_t Squash(char *path);
+
+// Apply the checks of a native request to the path of another front end, for
+// example the HTTP third-party-copy handler, which opens files directly.
+// Remove the opaque part, the duplicate slashes and the "." components of the
+// path, in place, then give the result and its length to validate, which
+// checks it against the exported paths. Return the result of validate, or 0
+// for a path that is not absolute or that has a ".." component. The path
+// changes also when the check fails.
+static int CheckExportPath(std::string &path,
+                           const std::function<int(const char *, int)> &validate);
 
 static void trim(std::string & str);
 

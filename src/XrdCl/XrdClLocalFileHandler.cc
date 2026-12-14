@@ -17,29 +17,42 @@
 // along with XRootD.  If not, see <http://www.gnu.org/licenses/>.
 //------------------------------------------------------------------------------
 #include "XrdCl/XrdClLocalFileHandler.hh"
+#include "XProtocol/XProtocol.hh"
 #include "XrdCl/XrdClConstants.hh"
+#include "XrdCl/XrdClFileSystem.hh"
+#include "XrdCl/XrdClMessageUtils.hh"
 #include "XrdCl/XrdClPostMaster.hh"
 #include "XrdCl/XrdClURL.hh"
-#include "XrdCl/XrdClMessageUtils.hh"
-#include "XrdCl/XrdClFileSystem.hh"
-#include "XProtocol/XProtocol.hh"
 
 #include "XrdSys/XrdSysE2T.hh"
-#include "XrdSys/XrdSysXAttr.hh"
 #include "XrdSys/XrdSysFAttr.hh"
 #include "XrdSys/XrdSysFD.hh"
+#include "XrdSys/XrdSysXAttr.hh"
 
-#include <string>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
-#include <fcntl.h>
+#include <aio.h>
+#include <arpa/inet.h>
 #include <cstdio>
 #include <cstdlib>
-#include <unistd.h>
+#include <fcntl.h>
 #include <sys/stat.h>
-#include <arpa/inet.h>
-#include <aio.h>
+#include <unistd.h>
+
+//------------------------------------------------------------------------------
+// ThreadSanitizer does not know the threads which glibc starts for POSIX AIO,
+// and crashes in them. Thus, with ThreadSanitizer, read, write and sync the
+// file with the synchronous calls, as on macOS.
+//------------------------------------------------------------------------------
+#if defined(__APPLE__) || defined(__SANITIZE_THREAD__)
+#define XRDCL_LOCAL_SYNC_IO
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define XRDCL_LOCAL_SYNC_IO
+#endif
+#endif
 
 namespace
 {
@@ -316,7 +329,7 @@ namespace XrdCl
   XRootDStatus LocalFileHandler::Read( uint64_t offset, uint32_t size,
       void* buffer, ResponseHandler* handler, time_t timeout )
   {
-#if defined(__APPLE__)
+#ifdef XRDCL_LOCAL_SYNC_IO
     Log *log = DefaultEnv::GetLog();
     int read = 0;
     if( ( read = pread( fd, buffer, size, offset ) ) == -1 )
@@ -393,12 +406,12 @@ namespace XrdCl
   XRootDStatus LocalFileHandler::Write( uint64_t offset, uint32_t size,
       const void* buffer, ResponseHandler* handler, time_t timeout )
   {
-#if defined(__APPLE__)
+#ifdef XRDCL_LOCAL_SYNC_IO
     const char *buff = reinterpret_cast<const char*>( buffer );
     size_t bytesWritten = 0;
     while( bytesWritten < size )
     {
-      ssize_t ret = pwrite( fd, buff, size, offset );
+      ssize_t ret = pwrite( fd, buff, size - bytesWritten, offset );
       if( ret < 0 )
       {
         Log *log = DefaultEnv::GetLog();
@@ -434,7 +447,7 @@ namespace XrdCl
   XRootDStatus LocalFileHandler::Sync( ResponseHandler* handler,
       time_t timeout )
   {
-#if defined(__APPLE__)
+#ifdef XRDCL_LOCAL_SYNC_IO
     if( fsync( fd ) )
     {
       Log *log = DefaultEnv::GetLog();
@@ -822,7 +835,11 @@ namespace XrdCl
 
     URL fileUrl( url );
     if( !fileUrl.IsValid() )
+    {
+      log->Error( FileMsg, "Trying to open invalid local file URL: %s",
+                  url.c_str() );
       return XRootDStatus( stError, errInvalidArgs );
+    }
 
     if( fileUrl.GetHostName() != "localhost" )
       return XRootDStatus( stError, errNotSupported );
