@@ -9,6 +9,7 @@ add_library(XrdCl SHARED
                                  XrdClConstants.hh
   XrdClEnv.cc                    XrdClEnv.hh
   XrdClDefaultEnv.cc             XrdClDefaultEnv.hh
+  XrdClRestricted.cc             XrdClRestricted.hh
   XrdClURL.cc                    XrdClURL.hh
   XrdClStatus.cc                 XrdClStatus.hh
   XrdClSocket.cc                 XrdClSocket.hh
@@ -17,6 +18,7 @@ add_library(XrdCl SHARED
   XrdClPollerFactory.cc          XrdClPollerFactory.hh
   XrdClPollerBuiltIn.cc          XrdClPollerBuiltIn.hh
   XrdClPostMaster.cc             XrdClPostMaster.hh
+                                 XrdClStopAtExit.hh
                                  XrdClPostMasterInterfaces.hh
   XrdClChannel.cc                XrdClChannel.hh
   XrdClStream.cc                 XrdClStream.hh
@@ -176,7 +178,12 @@ if(NOT XRDCL_LIB_ONLY)
     XrdAppUtils
   )
 
-  add_executable(xrdfs XrdClFS.cc XrdClFSExecutor.cc XrdClFSExecutor.hh)
+  add_executable(xrdfs
+    XrdClFS.cc
+    XrdClFSCompatibility.cc XrdClFSCompatibility.hh
+    XrdClFSExecutor.cc XrdClFSExecutor.hh
+    XrdClFSRemove.cc XrdClFSRemove.hh
+    XrdClFSURLCommand.cc XrdClFSURLCommand.hh)
 
   target_link_libraries(xrdfs
     XrdCl
