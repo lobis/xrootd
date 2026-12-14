@@ -182,14 +182,6 @@ class TokenIssuerHandler(BaseHTTPRequestHandler):
             self.send_json(200, {"macaroon": "direct-token"})
             return
 
-        if self.path.startswith("/storage/must-not-be-called"):
-            self.send_json(200, {"macaroon": "unexpected-direct-token"})
-            return
-
-        if self.path.startswith("/storage/deadline-object"):
-            self.send_json(200, {"macaroon": "unexpected-deadline-token"})
-            return
-
         self.send_json(404, {"error": "unknown token endpoint"})
 
 

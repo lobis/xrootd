@@ -6,6 +6,9 @@ load ../setup/server.bash
 export XRD_PLUGINCONFDIR="$SETUP_DIR/client-plugins"
 export X509_CERT_FILE="$CREDENTIALS/ca.pem"
 export XRD_TOKEN_CLIENT_SECRET=secret
+export XRD_HTTPDISABLEX509=1 X509_USER_PROXY=/dev/null/x509
+export no_proxy=localhost,127.0.0.1 NO_PROXY=localhost,127.0.0.1
+unset XRD_HTTPHEADERS XRD_HTTPCLIENTCERTFILE XRD_HTTPCLIENTKEYFILE
 
 setup_file() {
     require_plugin libXrdClHttp
@@ -40,6 +43,17 @@ check_trace() {
     jq -es --arg issuer "$ISSUER" --argjson expected "$expected" '
         map([.method, (.url | ltrimstr($issuer)), .content_type, .accept, .body])
         == $expected' "$TRACE"
+}
+
+@test "a direct macaroon request preserves its path and omits the body from logs" {
+    run -0 xrdtoken macaroon --validity 5 --activity DOWNLOAD "$ISSUER/storage/direct-object"
+    assert_output 'direct-token'
+    jq -es --arg url "$ISSUER/storage/direct-object" '
+        length == 1 and .[0].method == "POST" and .[0].url == $url and
+        .[0].content_type == "application/macaroon-request" and
+        (.[0].body | fromjson) == {caveats: ["activity:DOWNLOAD"], validity: "PT5M"}' "$TRACE"
+    run -1 grep -Fq 'direct-token' "$XRD_LOGFILE"
+    run -1 grep -Fq '"caveats"' "$XRD_LOGFILE"
 }
 
 @test "OAuth discovery sends the requested scope to the token endpoint" {
