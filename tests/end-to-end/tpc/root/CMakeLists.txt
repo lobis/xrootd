@@ -1,1 +1,2 @@
-add_bats_test(XrdCl::tpc-root-root root.bats)
+add_bats_tests(root.bats)
+add_bats_tests(restricted.bats)
