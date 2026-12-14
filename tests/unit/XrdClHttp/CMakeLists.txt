@@ -12,6 +12,7 @@ add_unit_tests(
     XrdClHttpHeaderBuilderForbiddenEntry.cc
     XrdClHttpHeaderBuilderForbiddenHeader.cc
     XrdClHttpHeaderBuilderParsing.cc
+    XrdClHttpOpRead.cc
     XrdClHttpParseTimeout.cc
     XrdClHttpTape.cc
     XrdClHttpTokenFileParser.cc
