@@ -338,7 +338,9 @@ _stopped() {
     local bats=$!
     reap "$bats" &
     REAPER=$!
-    kill "$bats"
+    # Until the child execs sleep, SIGTERM can run the inherited BATS
+    # exit trap and report a second test result.
+    kill -KILL "$bats"
     run -0 wait_for 10 _stopped reaped
 }
 
