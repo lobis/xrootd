@@ -460,36 +460,32 @@ void AdjustFileInfo( XrdCpFile *file )
 //------------------------------------------------------------------------------
 // Recursively index all files and directories inside a remote directory
 //------------------------------------------------------------------------------
-XrdCpFile *IndexRemote( XrdCl::FileSystem *fs,
-                        std::string        basePath,
-                        long               dirOffset )
+XrdCpFile *IndexRemote( XrdCl::FileSystem &fs, const XrdCl::URL &source )
 {
   using namespace XrdCl;
 
   Log *log = DefaultEnv::GetLog();
-  log->Debug( AppMsg, "Indexing %s", basePath.c_str() );
+  const auto dirOffset = source.GetURL().size() - source.GetParamsAsString().size();
+  const std::string displayURL = source.GetObfuscatedURL();
+  log->Debug( AppMsg, "Indexing %s", displayURL.c_str() );
 
-  URL source( basePath );
   const std::string &protocol = source.GetProtocol();
   bool httpSource = protocol == "http" || protocol == "https" ||
                     protocol == "dav" || protocol == "davs";
   DirectoryList *dirList = 0;
-  XRootDStatus st = fs->DirList( source.GetPathWithParams(), DirListFlags::Recursive
+  XRootDStatus st = fs.DirList( source.GetPathWithParams(), DirListFlags::Recursive
       | DirListFlags::Locate | DirListFlags::Merge, dirList );
   if( !st.IsOK() || st.code == suPartial || !dirList )
   {
     log->Error( AppMsg, "Incomplete directory listing for %s: %s",
-                        basePath.c_str(), st.ToString().c_str() );
+                        displayURL.c_str(), st.ToString().c_str() );
     delete dirList;
     return 0;
   }
 
   XrdCpFile start, *current = 0;
   XrdCpFile *end   = &start;
-  std::string parent = dirList->GetParentName();
-  parent = parent.substr( 0, parent.find( '?' ) );
-  if( parent.empty() || parent.back() != '/' )
-    parent += '/';
+  const std::string &parent = dirList->GetParentName();
   auto discard = [&start]() {
     while( start.Next )
     {
@@ -506,17 +502,17 @@ XrdCpFile *IndexRemote( XrdCl::FileSystem *fs,
       continue;
     if( !SafeRelativePath( e->GetName(), httpSource ) )
     {
-      log->Error( AppMsg, "Unsafe directory entry in %s", basePath.c_str() );
+      log->Error( AppMsg, "Unsafe directory entry in %s", displayURL.c_str() );
       delete dirList;
       discard();
       return 0;
     }
     URL child( source );
-    child.SetPath( parent + e->GetName() );
+    child.SetPath( ( parent.empty() ? "/" : parent ) + e->GetName() );
     current = new XrdCpFile( child.GetURL().c_str(), badUrl );
     if( badUrl )
     {
-      log->Error( AppMsg, "Bad URL: %s", current->Path );
+      log->Error( AppMsg, "Bad URL: %s", child.GetObfuscatedURL().c_str() );
       delete current;
       delete dirList;
       discard();
@@ -560,10 +556,26 @@ int main( int argc, char **argv )
   ProcessCommandLineEnv( &config );
 
   //----------------------------------------------------------------------------
+  // A server runs xrdcp --server for a remote user, so use the restricted
+  // mode. The server also sets XRD_RESTRICTEDMODE=1, which applies before the
+  // plug-ins load. This covers a copy program which does not set it. Set it
+  // after the -DI options, so that they cannot turn it off.
+  //----------------------------------------------------------------------------
+  Log *log = DefaultEnv::GetLog();
+  if( config.Want( XrdCpConfig::DoServer ) &&
+      !DefaultEnv::GetEnv()->PutInt( "RestrictedMode", 1 ) )
+  {
+    int restricted = 0;
+    DefaultEnv::GetEnv()->GetInt( "RestrictedMode", restricted );
+    if( !restricted )
+      log->Warning( UtilityMsg, "XRD_RESTRICTEDMODE=0 turns off the "
+                    "restricted mode of --server" );
+  }
+
+  //----------------------------------------------------------------------------
   // Set options
   //----------------------------------------------------------------------------
   CopyProcess process;
-  Log *log = DefaultEnv::GetLog();
   if( config.Dlvl )
   {
     if( config.Dlvl == 1 ) log->SetLevel( Log::InfoMsg );
@@ -584,9 +596,9 @@ int main( int argc, char **argv )
   bool         preserveXAttr = false;
   bool         rmOnBadCksum  = false;
   bool         continue_     = false;
+  bool         recurse       = false;
   bool         zipappend     = false;
   bool         doserver      = false;
-  bool         recurse       = false;
   std::string thirdParty     = "none"s;
   std::string thirdPartyMode = "pull"s;
 
@@ -612,8 +624,11 @@ int main( int argc, char **argv )
   else
     DlgEnv::Instance().Disable();
 
-  if( config.Want( XrdCpConfig::DoRecurse ) )    { makedir       = true;
-                                                   recurse       = true; }
+  if( config.Want( XrdCpConfig::DoRecurse ) )
+  {
+    makedir = true;
+    recurse = true;
+  }
   if( config.Want( XrdCpConfig::DoPath    ) )      makedir       = true;
   if( config.Want( XrdCpConfig::DoDynaSrc ) )      dynSrc        = true;
   if( config.Want( XrdCpConfig::DoXAttr ) )        preserveXAttr = true;
@@ -737,11 +752,6 @@ int main( int argc, char **argv )
   // Environment settings
   //----------------------------------------------------------------------------
   XrdCl::Env *env = XrdCl::DefaultEnv::GetEnv();
-
-  /* Stop PostMaster when exiting main() to ensure proper shutdown */
-  struct scope_exit {
-    ~scope_exit() { XrdCl::DefaultEnv::GetPostMaster()->Stop(); }
-  } stopPostMaster;
 
   if( config.nStrm != 0 )
     env->PutInt( "SubStreamsPerChannel", config.nStrm + 1 /*stands for the control stream*/ );
@@ -889,51 +899,79 @@ int main( int argc, char **argv )
     // and the source file name is added. root://host/ loses that slash when the
     // address is parsed, so the slash is read from the text the user typed.
     //----------------------------------------------------------------------------
-    bool targetIsDir = config.dstFile->Protocol == XrdCpFile::isDir ||
-                       config.dstFile->Protocol == XrdCpFile::isStdIO ||
-                       ( config.dstFile->Path[0] &&
-                         config.dstFile->Path[strlen( config.dstFile->Path ) - 1] == '/' );
-    bool targetExists = false;
-    // root:// and roots:// may already be a directory even when the path does
-    // not end in /. Ask the server, and add the source file name if it is.
-    // http://, https://, and s3:// are directories only when the path ends in /.
+    bool targetIsDir = config.dstFile->Protocol == XrdCpFile::isDir;
     if( !targetIsDir &&
         ( config.dstFile->Protocol == XrdCpFile::isXroot ||
-          config.dstFile->Protocol == XrdCpFile::isXroots ) )
+          config.dstFile->Protocol == XrdCpFile::isXroots ||
+          config.dstFile->Protocol == XrdCpFile::isHttp ||
+          config.dstFile->Protocol == XrdCpFile::isHttps ||
+          config.dstFile->Protocol == XrdCpFile::isS3 ) )
+    {
+      URL target( dest );
+      const std::string path = target.GetPath();
+      if( !path.empty() )
+        targetIsDir = path.back() == '/';
+      else
+      {
+        const std::string spec = config.dstFile->Path;
+        const size_t query = spec.find( '?' );
+        const size_t end = query == std::string::npos ? spec.size() : query;
+        targetIsDir = end > 0 && spec[end - 1] == '/';
+      }
+    }
+
+    // A local directory has already been replaced by the files inside it.
+    // The destination of that copy is a directory.
+    if( !targetIsDir && config.Want( XrdCpConfig::DoRecurse ) )
+    {
+      for( XrdCpFile *file = config.srcFile; file; file = file->Next )
+      {
+        if( file->fromDir )
+        {
+          targetIsDir = true;
+          break;
+        }
+      }
+    }
+
+    bool targetExists = false;
+    // WebDAV TPC applies separate source and destination credentials to COPY.
+    // A standalone stat cannot use those credentials. As before, a trailing
+    // slash identifies a directory for these transfers.
+    const bool httpTarget = config.dstFile->Protocol == XrdCpFile::isHttp ||
+                            config.dstFile->Protocol == XrdCpFile::isHttps;
+    if( !targetIsDir && SupportsRemoteDirectories( config.dstFile->Protocol ) &&
+        ( !httpTarget || thirdParty == "none" ) )
     {
       URL target( dest );
       FileSystem fs( target );
       StatInfo *statInfo = 0;
       XRootDStatus st = fs.Stat( target.GetPathWithParams(), statInfo );
-      if( st.IsOK() )
+      if( st.IsOK() && statInfo )
       {
-        if( statInfo && statInfo->TestFlags( StatInfo::IsDir ) )
+        if( statInfo->TestFlags( StatInfo::IsDir ) )
           targetIsDir = true;
-        targetExists = true;
+        else
+          targetExists = true;
       }
-      else if( st.errNo == kXR_NotFound && makedir )
-      {
-        int n = strlen(config.dstFile->Path);
-        if( config.dstFile->Path[n-1] == '/' )
-          targetIsDir = true;
-      }
-      else if( st.errNo == kXR_NotAuthorized && !config.Json )
+      else if( st.errNo == kXR_NotAuthorized )
       {
         log->Error( AppMsg, "%s (destination)", st.ToString().c_str() );
         std::cerr << st.ToStr() << std::endl;
         delete statInfo;
         return st.GetShellCode();
       }
-
       delete statInfo;
     }
 
-    if( !targetIsDir && targetExists && !force && !recurse && !zipappend && !config.Json )
+    // --continue resumes a copy to an existing file, at the size of the file
+    if( !targetIsDir && targetExists && !force && !continue_ && !recurse &&
+        !zipappend && !config.Json )
     {
       XRootDStatus st( stError, errInvalidOp, EEXIST );
       // Unable to create /tmp/test.txt; file exists
       log->Error( AppMsg, "%s (destination)", st.ToString().c_str() );
-      std::cerr << "Run: " << XrdCpBatch::SanitizeMessage(st.ToStr(), inputs) << std::endl;
+      std::cerr << "Run: " << st.ToStr() << std::endl;
       return st.GetShellCode();
     }
 
@@ -960,11 +998,13 @@ int main( int argc, char **argv )
       std::string sourceURL = config.srcFile->Path;
       AppendCGI( sourceURL, config.srcOpq );
       URL          source( sourceURL );
-      FileSystem  *fs       = new FileSystem( source );
+      FileSystem   fs( source );
       StatInfo    *statInfo = 0;
 
-      XRootDStatus st = fs->Stat( source.GetPathWithParams(), statInfo );
-      if( st.IsOK() && statInfo->TestFlags( StatInfo::IsDir ) )
+      XRootDStatus st = fs.Stat( source.GetPathWithParams(), statInfo );
+      const bool isDir = st.IsOK() && statInfo && statInfo->TestFlags( StatInfo::IsDir );
+      delete statInfo;
+      if( isDir )
       {
         remoteSrcIsDir = true;
         // Each listed file name is added to this destination.
@@ -973,18 +1013,13 @@ int main( int argc, char **argv )
         // Recursively index the remote directory
         //------------------------------------------------------------------------
         delete config.srcFile;
-        std::string url = source.GetURL();
-        config.srcFile = IndexRemote( fs, url,
-                                     url.size() - source.GetParamsAsString().size() );
+        config.srcFile = IndexRemote( fs, source );
         if ( !config.srcFile )
         {
           std::cerr << "Error indexing remote directory.";
           return 50; // generic error
         }
       }
-
-      delete fs;
-      delete statInfo;
     }
 
     XrdCpFile *sourceFile = config.srcFile;
@@ -1023,8 +1058,10 @@ int main( int argc, char **argv )
 
       std::string sourcePathObf = sourceFile->Path;
       std::string destPathObf = dest;
-      sourcePathObf = XrdCpBatch::SanitizeURL(sourcePathObf);
-      destPathObf = XrdCpBatch::SanitizeURL(destPathObf);
+      if( unlikely(log->GetLevel() >= Log::DumpMsg) ) {
+        sourcePathObf = obfuscateAuth(sourcePathObf);
+        destPathObf = obfuscateAuth(destPathObf);
+      }
       log->Dump( AppMsg, "Processing source entry: %s, type %s, target file: %s, logLevel = %d",
                  sourcePathObf.c_str(), FileType2String( sourceFile->Protocol ),
                  destPathObf.c_str(), log->GetLevel() );
@@ -1033,6 +1070,7 @@ int main( int argc, char **argv )
       // Set up the job
       //--------------------------------------------------------------------------
       std::string target = dest;
+
 
       bool srcIsDir = false;
       // if this is local file, for a directory Dlen + Doff will overlap with path size
@@ -1054,20 +1092,18 @@ int main( int argc, char **argv )
         if( !srcDir.empty() && srcDir.back() == '/' )
           srcDir.pop_back();
         size_t diroff = srcDir.rfind( '/' );
-        // A relative name has no slash, so the whole name is kept. Otherwise move
-        // past the slash in front of the directory name. Keeping it would write
-        // two slashes into the destination.
-        if( diroff == std::string::npos )
-          diroff = 0;
-        else
-          ++diroff;
-        if( target.empty() || target.back() != '/' )
-          target += '/';
-        target += srcPath.substr( diroff );
-        // remove the filename from destination path as it will be appended later anyway
-        target = target.substr( 0 , target.rfind('/') );
+        // A relative name has no slash, so keep the whole name.
+        diroff = diroff == std::string::npos ? 0 : diroff + 1;
+        URL targetURL( target );
+        std::string targetPath = targetURL.GetPath();
+        if( targetPath.empty() || targetPath.back() != '/' )
+          targetPath += '/';
+        targetPath += srcPath.substr( diroff );
+        // The copy process appends the filename to this directory.
+        targetPath.erase( targetPath.rfind( '/' ) );
+        targetURL.SetPath( targetPath );
+        target = targetURL.GetURL();
       }
-      AppendCGI( target, config.dstOpq );
 
       XrdCpBatch::Input input = defaults;
       input.source = source;
@@ -1218,3 +1254,4 @@ int main( int argc, char **argv )
   CleanUpResults( resultVect );
   return 0;
 }
+

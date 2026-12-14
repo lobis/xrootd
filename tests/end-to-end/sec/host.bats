@@ -9,11 +9,16 @@ load ../setup/server.bash
 export XrdSecPROTOCOL=host
 
 setup_file() {
-    start_server server server host
-    start_server implicit server-nosec implicit.cfg
+    start_server host.cfg trace-sec.cfg
+    start_server implicit server-nosec implicit.cfg trace-sec.cfg
 }
 
 teardown_file() {
+    stop_servers
+}
+
+# A test which needs the start of a server has its own server
+teardown() {
     stop_servers
 }
 
@@ -57,6 +62,7 @@ setup() {
 }
 
 @test "a server without a security protocol warns that only host is available" {
+    start_server implicit server-nosec implicit.cfg trace-sec.cfg
     run -0 grep -F 'No protocols defined; only host authentication available.' "$IMPLICIT_LOG"
 }
 

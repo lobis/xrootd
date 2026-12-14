@@ -5,7 +5,8 @@ server.bash).
 
 Usage: udp-collector.py <portfile> <outfile> <pidfile>
 
-Binds a free port on both IP stacks, writes it to <portfile>, then detaches
+Binds a free port on both IP stacks, or on IPv4 only when the kernel has no
+IPv6 (Linux with ipv6.disable=1), writes it to <portfile>, then detaches
 into its own session, thus a test can start a server which sends to the port
 as soon as this command returns. With 'send json' a datagram is JSON, the last
 record terminated by a null byte."""
@@ -16,9 +17,13 @@ import sys
 
 portfile, outfile, pidfile = sys.argv[1:4]
 
-sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
-sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-sock.bind(("::", 0))
+try:
+    sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    sock.bind(("::", 0))
+except OSError:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("0.0.0.0", 0))
 
 with open(portfile, "w") as f:
     f.write("%d\n" % sock.getsockname()[1])

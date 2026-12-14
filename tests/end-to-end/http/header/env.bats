@@ -9,17 +9,18 @@ export XRD_PLUGINCONFDIR="$SETUP_DIR/client-plugins"
 
 setup_file() {
 	require_plugin libXrdHttp
-	start_server server server http
-	echo 'example file!' > "$SERVER_DATA/examplefile"
-}
-
-teardown_file() {
-	stop_servers
 }
 
 setup() {
+	start_server http.cfg trace-http.cfg
+	echo 'example file!' > "$SERVER_DATA/examplefile"
+
 	cd "$BATS_TEST_TMPDIR"
 	HOST=$SERVER_HTTP
+}
+
+teardown() {
+	stop_servers
 }
 
 @test "XRD_HTTPHEADERS should succeed" {
@@ -40,9 +41,13 @@ setup() {
 	XRD_HTTPHEADERS='Host: evil.example.com' run ! xrdcp $HOST//examplefile -
 }
 
+# A request after the refused one shows that the log has the requests.
 @test "XRD_HTTPHEADERS naming a reserved header should not send it" {
 	XRD_HTTPHEADERS='Host: evil.example.com' run xrdcp $HOST//examplefile -
-	run ! grep -F -- 'got hdr line: Host: evil.example.com' <(server_log server)
+	XRD_HTTPHEADERS='X-Test-Header: env-value' run -0 xrdcp $HOST//examplefile -
+	run -0 server_log server
+	assert_output --partial 'got hdr line: X-Test-Header: env-value'
+	refute_output --partial 'got hdr line: Host: evil.example.com'
 }
 
 @test "XRD_HTTPHEADERS that cannot be parsed fails" {

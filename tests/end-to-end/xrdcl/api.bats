@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 
 # XrdCl API calls which no command-line tool makes, through the helper
-# xrdcl-api. The tests share one server, and each test has its own file of 20
-# bytes on it.
+# xrdcl-api. Each test has its own server, with a file of 20 bytes on it.
 
 load ../setup/server.bash
 
@@ -13,18 +12,16 @@ BATS_TEST_TIMEOUT=60
 
 readonly CONTENT='0123456789abcdefghij'
 
-setup_file() {
-    start_server server server
-}
-
-teardown_file() {
-    stop_servers
-}
-
 setup() {
+    start_server checkpoint.cfg
+
     cd "$BATS_TEST_TMPDIR"
     FILE="/t${BATS_TEST_NUMBER}.dat"
     printf '%s' "$CONTENT" > "$SERVER_DATA$FILE"
+}
+
+teardown() {
+    stop_servers
 }
 
 # Print a block of 4 KiB of the given character
@@ -58,6 +55,19 @@ skip_unsupported() {
     run -0 cmp "$SERVER_DATA$FILE" copy.dat
 }
 
+# The read asks for 2 pages, but the file has 20 bytes, thus 1 page of data
+@test "File::PgRead past the end of the file returns one checksum per page read" {
+    run -0 xrdcl-api pgread "$SERVER_URL/$FILE" 15 8192
+    assert_output 'fghij'
+}
+
+# The file has 20 bytes, thus the read starts at the end of the file, at an
+# offset which is not on a page boundary. The response has no data.
+@test "File::PgRead at the end of the file at an unaligned offset returns no data" {
+    run -0 xrdcl-api pgread "$SERVER_URL/$FILE" 20 4
+    assert_output ''
+}
+
 @test "File::VectorRead returns the data of each chunk" {
     run -0 xrdcl-api readv "$SERVER_URL/$FILE" 0:2 10:3
     assert_output '01abc'
@@ -71,6 +81,13 @@ skip_unsupported() {
 @test "File::Stat with force reports the size of the file" {
     run -0 xrdcl-api stat "$SERVER_URL/$FILE" force
     assert_output '20'
+}
+
+# The file system of the server does not support the query. Its error shows
+# that the server sent the query of the open file to the file system.
+@test "File::Visa of an open file gets the answer of the file system" {
+    run -3 xrdcl-api visa "$SERVER_URL/$FILE"
+    assert_output --partial 'fctl operation not supported'
 }
 
 @test "File::Write replaces the data at an offset" {
@@ -109,11 +126,15 @@ skip_unsupported() {
 }
 
 @test "a checkpoint which rolls back keeps the old data" {
+    # the server keeps the checkpoint in an extended attribute
+    require_xattr "$SERVER_DATA"
     printf 'ZZZZ' | xrdcl-api checkpoint "$SERVER_URL/$FILE" 0 rollback
     assert_equal "$(<"$SERVER_DATA$FILE")" "$CONTENT"
 }
 
 @test "a checkpoint which commits applies the write" {
+    # the server keeps the checkpoint in an extended attribute
+    require_xattr "$SERVER_DATA"
     printf 'ZZZZ' | xrdcl-api checkpoint "$SERVER_URL/$FILE" 0 commit
     assert_equal "$(<"$SERVER_DATA$FILE")" 'ZZZZ456789abcdefghij'
 }
@@ -218,4 +239,46 @@ skip_unsupported() {
     make_random_file "$SERVER_DATA$FILE" 3000001
     XRD_SUBSTREAMSPERCHANNEL=4 xrdcl-api threads "$SERVER_URL/$FILE" 20 > copy.dat
     run -0 cmp "$SERVER_DATA$FILE" copy.dat
+}
+
+@test "concurrent reads with no thread are a usage error" {
+    run -2 xrdcl-api threads "$SERVER_URL/$FILE" 0
+    assert_output --partial 'the count must be at least 1'
+}
+
+@test "opens of 20 users with 16 substreams and a short TTL each fail with no such file" {
+    # each user has 17 sockets; the default limit of macOS is 256 files
+    (( $(ulimit -n) >= 1024 )) || ulimit -n 1024 || skip 'cannot open 1024 files'
+    XRD_SUBSTREAMSPERCHANNEL=16 XRD_DATASERVERTTL=1 XRD_CONNECTIONRETRY=0 \
+        run -0 xrdcl-api open-users "localhost:$SERVER_PORT" /missing 20 4
+    assert_equal "$(grep -c '^3011$' <<< "$output")" 20
+}
+
+@test "File::Close in an exit handler which runs before the one of the client closes the file" {
+    # the program registers its handler after the start of the client
+    # threads, thus its handler runs first
+    run -0 xrdcl-api close-at-exit "$SERVER_URL/$FILE" late
+    assert_output 'closed'
+}
+
+@test "File::Close in an exit handler which runs after the one of the client fails at once" {
+    # the program registers its handler before the start of the client
+    # threads, thus its handler runs after their stop, and no response comes
+    run -1 xrdcl-api close-at-exit "$SERVER_URL/$FILE"
+    assert_output --partial 'the client threads stopped at exit'
+}
+
+@test "a pipeline in an exit handler which runs after the one of the client fails at once" {
+    # the operation fails at once, but no worker runs the job which would
+    # report its error after the stop of the client threads
+    run -1 xrdcl-api close-at-exit "$SERVER_URL/$FILE" pipeline
+    assert_output --partial 'the client threads stopped at exit'
+}
+
+@test "File::Close of a local file in an exit handler which runs after the one of the client fails at once" {
+    # a job of the job manager gives the response of a local request, and
+    # the job manager stopped
+    echo content > "$BATS_TEST_TMPDIR/local"
+    run -1 xrdcl-api close-at-exit "file://$BATS_TEST_TMPDIR/local"
+    assert_output --partial 'the client threads stopped at exit'
 }

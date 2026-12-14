@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Checksums in HTTP headers: Want-Digest (RFC 3230) and Want-Repr-Digest
-# (RFC 9530). The tests share one server, with a file of 26 bytes.
+# (RFC 9530). Each test has its own server, with a file of 26 bytes.
 
 load ../setup/server.bash
 
@@ -11,14 +11,17 @@ readonly ADLER_B64='jwQKXQ=='
 setup_file() {
     require_plugin libXrdHttp
     require_commands curl
-    start_server server server http server.cfg
+}
+
+setup() {
+    start_server http.cfg http-server.cfg checksum.cfg
     printf 'abcdefghijklmnopqrstuvw987' > "$SERVER_DATA/alphabet.txt"
     ADLER32=$(checksum adler32 "$SERVER_DATA/alphabet.txt")
     CRC32C=$(checksum crc32c "$SERVER_DATA/alphabet.txt")
     export ADLER32 CRC32C
 }
 
-teardown_file() {
+teardown() {
     stop_servers
 }
 

@@ -1,2 +1,2 @@
-add_bats_test(cconfig.bats)
-add_bats_test(checksum.bats)
+add_bats_tests(cconfig.bats)
+add_bats_tests(checksum.bats)

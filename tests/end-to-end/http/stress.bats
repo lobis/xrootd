@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 
 # Concurrent uploads over HTTP with libcurl, by the gtest xrdhttp-stress, with
-# 1, 10 and 20 transfers at the same time. The tests share one server.
+# 1, 10 and 20 transfers at the same time. Each test has its own server.
 
 load ../setup/server.bash
 
 setup_file() {
     require_plugin libXrdHttp
-    start_server server server http
-
     # the gtest reads the URL of the server from this file
     export TEST_CONFIG="$BATS_FILE_TMPDIR/test_config.sh"
+}
+
+setup() {
+    start_server http.cfg
+
     echo "HOST=$SERVER_URL/" > "$TEST_CONFIG"
 }
 
-teardown_file() {
+teardown() {
     stop_servers
 }
 

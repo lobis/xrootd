@@ -1,18 +1,9 @@
 #!/usr/bin/env bash
 
 # The checksum tools xrdadler32 and xrdcrc32c, for local files, stdin and
-# root:// URLs. The tests share one server.
+# root:// URLs. Each test has its own server.
 
 load ../setup/server.bash
-
-setup_file() {
-    start_server server server
-    printf 'abcdefghijklmnopqrstuvw987' > "$SERVER_DATA/alphabet.txt"
-}
-
-teardown_file() {
-    stop_servers
-}
 
 # The time of the last change of the file, in seconds
 mtime() {
@@ -20,9 +11,16 @@ mtime() {
 }
 
 setup() {
+    start_server
+    printf 'abcdefghijklmnopqrstuvw987' > "$SERVER_DATA/alphabet.txt"
+
     cd "$BATS_TEST_TMPDIR"
     printf 'abcdefghijklmnopqrstuvw987' > alphabet.txt
     ADLER32=$(xrdadler32 < alphabet.txt | cut -d' ' -f1)
+}
+
+teardown() {
+    stop_servers
 }
 
 #

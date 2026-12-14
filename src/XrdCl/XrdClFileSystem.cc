@@ -180,6 +180,15 @@ namespace
      return '&';
    }
   //----------------------------------------------------------------------------
+  // Get the opaque query with its delimiter, without parsing its contents.
+  //----------------------------------------------------------------------------
+  std::string PathQuery( const std::string &path )
+  {
+    const auto pos = path.find( '?' );
+    return pos == std::string::npos ? "" : path.substr( pos );
+  }
+
+  //----------------------------------------------------------------------------
   // Filters out client specific CGI
   //----------------------------------------------------------------------------
   std::string FilterXrdClCgi( const std::string &path )
@@ -499,17 +508,6 @@ namespace
       XrdCl::RequestSync   *pSync;
   };
 
-  //----------------------------------------------------------------------------
-  // Recursive dirlist common context for all handlers
-  //----------------------------------------------------------------------------
-  std::string NormalizeDirListParent( const std::string &path )
-  {
-    std::string parent = path.substr( 0, path.find( '?' ) );
-    if( parent.empty() || parent.back() != '/' )
-      parent += '/';
-    return parent;
-  }
-
   bool SafeDirListName( const std::string &name, bool httpSource )
   {
     if( name.empty() || name == "." || name == ".." ||
@@ -524,6 +522,9 @@ namespace
     return true;
   }
 
+  //----------------------------------------------------------------------------
+  // Recursive dirlist common context for all handlers
+  //----------------------------------------------------------------------------
   struct RecursiveDirListCtx
   {
       RecursiveDirListCtx( const XrdCl::URL &url, const std::string &path,
@@ -544,7 +545,9 @@ namespace
         auto query = path.find( '?' );
         if( query != std::string::npos )
           params = path.substr( query );
-        dirList->SetParentName( NormalizeDirListParent( path ) );
+        // Native recursive listings at / return names relative to the root.
+        const std::string parent = path.substr( 0, query );
+        dirList->SetParentName( !httpSource && parent == "/" ? "" : parent );
       }
 
       ~RecursiveDirListCtx()
@@ -560,13 +563,13 @@ namespace
 
         if( !finalst )
         {
-          finalst = st.IsOK() ? new XRootDStatus() : new XRootDStatus( st );
+          finalst = st.IsOK() && st.code != suPartial
+                    ? new XRootDStatus() : new XRootDStatus( st );
           return;
         }
 
-        // if they disagree set the status to partial
-        if( ( finalst->IsOK() && !st.IsOK() ) ||
-            ( !finalst->IsOK() && st.IsOK() ) )
+        // Preserve partial results and report a mix of successes and failures.
+        if( finalst->IsOK() != st.IsOK() || ( st.IsOK() && st.code == suPartial ) )
           *finalst = XRootDStatus( stOK, suPartial );
       }
 
@@ -633,12 +636,17 @@ namespace
           response->Get( dirList );
 
           std::string parent = pCtx->dirList->GetParentName();
-          std::string responseParent = NormalizeDirListParent(
-              dirList->GetParentName() );
+          const std::string &responseParent = dirList->GetParentName();
 
-          DirectoryList::Iterator itr;
-          for( itr = dirList->Begin(); itr != dirList->End(); ++itr )
+          for( auto itr = dirList->Begin(); itr != dirList->End(); ++itr )
           {
+            // A plugin can return a missing or unrelated parent. Never
+            // strip the requested prefix until we know it is present.
+            if( responseParent.compare( 0, parent.size(), parent ) != 0 )
+            {
+              pCtx->UpdateStatus( XRootDStatus( stError, errErrorResponse ) );
+              break;
+            }
             DirectoryList::ListEntry *entry = *itr;
             StatInfo *info = entry->GetStatInfo();
             if( !info )
@@ -1875,7 +1883,7 @@ namespace XrdCl
         bool           partial      = st.code == suPartial ? true : false;
 
         response = new DirectoryList();
-        response->SetParentName( NormalizeDirListParent( path ) );
+        response->SetParentName( path );
 
         for( uint32_t i = 0; i < locations->GetSize(); ++i )
         {
@@ -1946,17 +1954,25 @@ namespace XrdCl
     if( response->GetSize() && response->At(0)->GetStatInfo() )
       return st;
 
+    // The response parent omits CGI parameters, which the child stats may need.
+    const std::string query = PathQuery( path );
     uint32_t quota = response->GetSize() <= 1024 ? response->GetSize() : 1024;
     RequestSync sync( response->GetSize(), quota );
     for( uint32_t i = 0; i < response->GetSize(); ++i )
     {
-      std::string fullPath = response->GetParentName()+response->At(i)->GetName();
-      ResponseHandler *handler = new DirListStatHandler( response, i, &sync );
-      st = Stat( fullPath, handler, timeout );
-      if( !st.IsOK() )
-      {
+      const auto &name = response->At(i)->GetName();
+      if( name.find( '?' ) != std::string::npos )
         sync.TaskDone( false );
-        delete handler;
+      else
+      {
+        std::string fullPath = response->GetParentName() + name + query;
+        ResponseHandler *handler = new DirListStatHandler( response, i, &sync );
+        const XRootDStatus statStatus = Stat( fullPath, handler, timeout );
+        if( !statStatus.IsOK() )
+        {
+          sync.TaskDone( false );
+          delete handler;
+        }
       }
       sync.WaitForQuota();
     }
@@ -1965,7 +1981,7 @@ namespace XrdCl
     if( sync.FailureCount() )
       return XRootDStatus( stOK, suPartial );
 
-    return XRootDStatus();
+    return st;
   }
 
   //----------------------------------------------------------------------------

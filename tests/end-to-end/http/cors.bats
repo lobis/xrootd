@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Cross-origin resource sharing (CORS) with the plugin XrdHttpCors, which
-# allows one origin. The tests share one server.
+# allows one origin. Each test has its own server.
 
 load ../setup/server.bash
 
@@ -9,11 +9,14 @@ setup_file() {
     require_plugin libXrdHttp
     require_plugin libXrdHttpCors
     require_commands curl
-    start_server server server http server.cfg
+}
+
+setup() {
+    start_server http.cfg http-server.cfg
     printf 'abcdefghijklmnopqrstuvw987' > "$SERVER_DATA/alphabet.txt"
 }
 
-teardown_file() {
+teardown() {
     stop_servers
 }
 

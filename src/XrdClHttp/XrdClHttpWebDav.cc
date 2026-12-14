@@ -28,27 +28,6 @@
 
 using namespace XrdClHttp;
 
-namespace {
-
-bool WebDavStatusIsSuccessful(const char *status)
-{
-    if (!status) return true;
-    auto value = trim_view(status);
-    auto code_begin = value.find(' ');
-    if (code_begin == std::string_view::npos) return false;
-    code_begin = value.find_first_not_of(' ', code_begin);
-    if (code_begin == std::string_view::npos) return false;
-    auto code_end = value.find(' ', code_begin);
-    auto code_limit = value.data() +
-        (code_end == std::string_view::npos ? value.size() : code_end);
-    int code = 0;
-    auto result = std::from_chars(value.data() + code_begin, code_limit, code);
-    return result.ec == std::errc() && result.ptr == code_limit &&
-        code >= 200 && code < 300;
-}
-
-}
-
 bool
 XrdClHttp::WebDavElementNameEquals(const TiXmlElement *element,
                                    const char *expected)
@@ -59,13 +38,36 @@ XrdClHttp::WebDavElementNameEquals(const TiXmlElement *element,
     return !strcasecmp(separator ? separator + 1 : name, expected);
 }
 
-bool
-XrdClHttp::ParseWebDavProperties(TiXmlElement *prop,
-                                 WebDavProperties &properties)
-{
-    if (!prop) return false;
+namespace {
 
-    bool has_size = false;
+TiXmlElement *SuccessfulProperties(TiXmlElement *propstat)
+{
+    if (!WebDavElementNameEquals(propstat, "propstat")) return nullptr;
+
+    TiXmlElement *prop = nullptr;
+    for (auto child = propstat->FirstChildElement(); child != nullptr;
+         child = child->NextSiblingElement()) {
+        if (WebDavElementNameEquals(child, "prop")) {
+            prop = child;
+        } else if (WebDavElementNameEquals(child, "status")) {
+            const char *text = child->GetText();
+            if (!text) return nullptr;
+            auto value = trim_view(text);
+            auto begin = value.find(' ');
+            if (begin == std::string_view::npos) return nullptr;
+            begin = value.find_first_not_of(' ', begin);
+            if (begin == std::string_view::npos) return nullptr;
+            auto code = value.substr(begin, value.find(' ', begin) - begin);
+            if (code.size() != 3 || code[0] != '2' ||
+                code.find_first_not_of("0123456789") != std::string_view::npos)
+                return nullptr;
+        }
+    }
+    return prop;
+}
+
+bool ReadProperties(TiXmlElement *prop, WebDavProperties &properties)
+{
     for (auto child = prop->FirstChildElement(); child != nullptr;
          child = child->NextSiblingElement()) {
         if (WebDavElementNameEquals(child, "resourcetype")) {
@@ -91,7 +93,6 @@ XrdClHttp::ParseWebDavProperties(TiXmlElement *prop,
                 return false;
             }
             properties.m_size = size;
-            has_size = true;
         } else if (WebDavElementNameEquals(child, "getlastmodified")) {
             auto last_modified = child->GetText();
             if (!last_modified) return false;
@@ -101,6 +102,9 @@ XrdClHttp::ParseWebDavProperties(TiXmlElement *prop,
                 return false;
             }
             properties.m_last_modified = timegm(&parsed_time);
+        } else if (WebDavElementNameEquals(child, "href")) {
+            // Only the response's direct href can name a directory entry.
+            return false;
         } else if (WebDavElementNameEquals(child, "executable")) {
             auto executable = child->GetText();
             if (!executable) return false;
@@ -108,11 +112,9 @@ XrdClHttp::ParseWebDavProperties(TiXmlElement *prop,
         }
     }
 
-    if (properties.m_is_dir) {
-        if (!has_size) properties.m_size = 0;
-        return true;
-    }
-    return has_size;
+    return true;
+}
+
 }
 
 bool
@@ -121,81 +123,52 @@ XrdClHttp::ParseWebDavResponseProperties(TiXmlElement *response,
 {
     if (!response) return false;
 
-    TiXmlElement successful_properties("prop");
-    bool has_successful_properties = false;
-    for (auto propstat = response->FirstChildElement(); propstat != nullptr;
-         propstat = propstat->NextSiblingElement()) {
-        if (!WebDavElementNameEquals(propstat, "propstat")) continue;
-
-        TiXmlElement *prop = nullptr;
-        const char *status = nullptr;
-        for (auto child = propstat->FirstChildElement(); child != nullptr;
-             child = child->NextSiblingElement()) {
-            if (WebDavElementNameEquals(child, "prop")) {
-                prop = child;
-            } else if (WebDavElementNameEquals(child, "status")) {
-                status = child->GetText();
-                // TinyXML represents whitespace-only text as no text. An
-                // explicit empty status must not mean an omitted status.
-                if (!status) status = "";
-            }
-        }
-
-        if (!WebDavStatusIsSuccessful(status)) continue;
-
-        if (!prop) return false;
-        has_successful_properties = true;
-        // A server may split metadata across several successful propstat
-        // groups. Validate the combined set after collecting all of them.
-        for (auto child = prop->FirstChildElement(); child != nullptr;
-             child = child->NextSiblingElement()) {
-            if (!successful_properties.InsertEndChild(*child)) return false;
-        }
+    // Servers may group the requested properties in separate propstats.
+    // Validate the size only after the resource type and all groups are known.
+    WebDavProperties parsed;
+    for (auto group = response->FirstChildElement(); group != nullptr;
+         group = group->NextSiblingElement()) {
+        auto prop = SuccessfulProperties(group);
+        if (prop && !ReadProperties(prop, parsed)) return false;
     }
-    return has_successful_properties &&
-        ParseWebDavProperties(&successful_properties, properties);
+    if (parsed.m_size < 0) {
+        if (!parsed.m_is_dir) return false;
+        parsed.m_size = 0;
+    }
+    properties = parsed;
+    return true;
 }
 
 bool
 XrdClHttp::ParseWebDavResponseQuota(TiXmlElement *response, WebDavQuota &quota)
 {
     if (!response) return false;
+
     bool has_available = false;
     bool has_used = false;
-    for (auto propstat = response->FirstChildElement(); propstat != nullptr;
-         propstat = propstat->NextSiblingElement()) {
-        if (!WebDavElementNameEquals(propstat, "propstat")) continue;
-        TiXmlElement *prop = nullptr;
-        const char *status = nullptr;
-        for (auto child = propstat->FirstChildElement(); child != nullptr;
-             child = child->NextSiblingElement()) {
-            if (WebDavElementNameEquals(child, "prop")) prop = child;
-            if (WebDavElementNameEquals(child, "status")) {
-                status = child->GetText();
-                if (!status) status = "";
-            }
-        }
-        if (!WebDavStatusIsSuccessful(status) || !prop) continue;
+    WebDavQuota parsed;
+    for (auto group = response->FirstChildElement(); group != nullptr;
+         group = group->NextSiblingElement()) {
+        auto prop = SuccessfulProperties(group);
+        if (!prop) continue;
         for (auto child = prop->FirstChildElement(); child != nullptr;
              child = child->NextSiblingElement()) {
-            const bool is_available = WebDavElementNameEquals(child, "quota-available-bytes");
-            const bool is_used = WebDavElementNameEquals(child, "quota-used-bytes");
-            if (!is_available && !is_used) continue;
+            bool available = WebDavElementNameEquals(child, "quota-available-bytes");
+            if (!available && !WebDavElementNameEquals(child, "quota-used-bytes"))
+                continue;
+
             auto text = child->GetText();
-            if (!text) continue;
+            if (!text) return false;
             auto value = trim_view(text);
-            uint64_t parsed = 0;
-            auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
-            if (result.ec != std::errc() || result.ptr != value.data() + value.size())
-                return false;
-            if (is_available) {
-                quota.m_available = parsed;
-                has_available = true;
-            } else if (is_used) {
-                quota.m_used = parsed;
-                has_used = true;
-            }
+            auto &bytes = available ? parsed.m_available : parsed.m_used;
+            auto end = value.data() + value.size();
+            auto result = std::from_chars(value.data(), end, bytes);
+            if (result.ec != std::errc() || result.ptr != end) return false;
+            if (available) has_available = true;
+            else has_used = true;
         }
     }
-    return has_available && has_used;
+    if (!has_available || !has_used) return false;
+    quota = parsed;
+    return true;
 }

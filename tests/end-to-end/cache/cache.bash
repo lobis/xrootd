@@ -19,7 +19,7 @@ readonly BLOCK=$((128 * 1024))
 # start_cache [snippet...]: start the origin, the collector and the cache
 start_cache() {
     require_commands xrdpfc_print xrdpfc-read
-    start_server origin server
+    start_server origin
     export ORIGIN="localhost:$ORIGIN_PORT"
     start_collector gstream
     start_server cache cache gstream.cfg "$@"
@@ -65,11 +65,39 @@ _close_record() {
     close_records "$1" | grep -F "\"access_cnt\":$2," | tail -1 | grep .
 }
 
+# wait_for_records <lfn> <n>: wait up to 20 s until there are <n> file_close
+# records of <lfn>. After an evict, the cache counts the accesses from 1 again,
+# thus wait_for_close cannot tell the record of a new read from an old one.
+wait_for_records() {
+    wait_for 20 _has_records "$1" "$2" || {
+        echo "fewer than $2 file_close records of /$1" >&2
+        return 1
+    }
+}
+
+_has_records() {
+    (( $(close_records "$1" | wc -l) >= $2 ))
+}
+
+# wait_for_read <lfn> <bytes>: wait up to 20 s until the file_close records
+# of <lfn> count <bytes> which the clients read (b_hit, b_miss and b_bypass).
+# Concurrent opens of a file can share one access and one record, or not.
+wait_for_read() {
+    wait_for 20 _has_read "$1" "$2" || {
+        echo "the file_close records of /$1 count less than $2 bytes read" >&2
+        return 1
+    }
+}
+
+_has_read() {
+    (( $(close_records "$1" | grep -oE '"b_(hit|miss|bypass)":[0-9]+' | cut -d: -f2 |
+         awk '{ s += $1 } END { print s + 0 }') >= $2 ))
+}
+
 # The sum of b_todisk in all file_close records of <lfn>: all bytes which the
-# origin sent for it. It waits for the first record, then 3 s for the others.
+# origin sent for it. The test first waits for the record of its last read,
+# with wait_for_close or wait_for_records, as the cache sends it later.
 fetched_total() {
-    wait_for 20 close_records "$1" > /dev/null || return 1
-    sleep 3
     close_records "$1" | sed -n 's/.*"b_todisk":\([0-9]*\).*/\1/p' | awk '{ s += $1 } END { print s + 0 }'
 }
 

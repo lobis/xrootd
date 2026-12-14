@@ -7,6 +7,13 @@
 
 load gtest/cluster.bash
 
+# BATS stops a test and its processes after this time, thus a test which
+# hangs fails, and the next tests run. The tests use the default request
+# timeout of the client, 1800 s (see gtest below); the slowest test takes
+# about 20 s on a fast host.
+# shellcheck disable=SC2034 # BATS reads it
+BATS_TEST_TIMEOUT=600
+
 setup_file() {
     require_commands xrdcl-cluster-tests
     start_gtest_cluster
@@ -52,10 +59,12 @@ gtest() {
 }
 
 @test "ThreadingTest.ReadForkTest" {
+    require_fork_handler
     gtest
 }
 
 @test "ThreadingTest.MultiStreamReadForkTest" {
+    require_fork_handler
     gtest
 }
 
@@ -64,6 +73,7 @@ gtest() {
 }
 
 @test "ThreadingTest.ReadForkTestWithTTLTimeout" {
+    require_fork_handler
     gtest
 }
 
@@ -108,6 +118,7 @@ gtest() {
 }
 
 @test "FileTest.XAttrTest" {
+    require_xattr "$BATS_FILE_TMPDIR"
     gtest
 }
 
@@ -140,10 +151,14 @@ gtest() {
 }
 
 @test "FileCopyTest.ThirdPartyCopyTest" {
+    # the test copies a local file with an extended attribute
+    require_xattr "$BATS_FILE_TMPDIR"
     gtest
 }
 
 @test "FileCopyTest.NormalCopyTest" {
+    # the test copies a local file with an extended attribute
+    require_xattr "$BATS_FILE_TMPDIR"
     gtest
 }
 
@@ -204,6 +219,7 @@ gtest() {
 }
 
 @test "FileSystemTest.XAttrTest" {
+    require_xattr "$BATS_FILE_TMPDIR"
     gtest
 }
 
@@ -248,6 +264,7 @@ gtest() {
 }
 
 @test "WorkflowTest.XAttrWorkflowTest" {
+    require_xattr "$BATS_FILE_TMPDIR"
     gtest
 }
 
@@ -256,5 +273,7 @@ gtest() {
 }
 
 @test "WorkflowTest.CheckpointTest" {
+    # the server keeps the checkpoint in an extended attribute
+    require_xattr "$BATS_FILE_TMPDIR"
     gtest
 }

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 
 # Path checks of the client. A non-interactive xrdfs has no current
-# directory, thus it refuses relative paths before it sends a request. The
-# tests share one server.
+# directory, thus it refuses relative paths before it sends a request. Each
+# test has its own server.
 
 load ../setup/server.bash
 
-setup_file() {
-    start_server server server
+setup() {
+    start_server
 }
 
-teardown_file() {
+teardown() {
     stop_servers
 }
 
@@ -45,7 +45,7 @@ teardown_file() {
 }
 
 @test "interactive mkdir of a path above the root fails" {
-    run bats_pipe printf 'mkdir ../foo\nexit\n' \| xrdfs "$SERVER_URL"
+    run -0 bats_pipe printf 'mkdir ../foo\nexit\n' \| xrdfs "$SERVER_URL"
     assert_output --partial "Path '../foo' escapes above root."
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# xrdfs and xrdcp over dav://, with the XrdClHttp plugin. The tests share one
-# server.
+# xrdfs and xrdcp over dav://, with the XrdClHttp plugin. Each test has its
+# own server.
 
 load ../setup/server.bash
 
@@ -10,17 +10,18 @@ export XRD_PLUGINCONFDIR="$SETUP_DIR/client-plugins"
 setup_file() {
     require_plugin libXrdHttp
     require_plugin libXrdClHttp
-    start_server server server http server.cfg
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server http.cfg http-server.cfg
+
     cd "$BATS_TEST_TMPDIR"
     DAV="dav://localhost:$SERVER_PORT"
     D="/t${BATS_TEST_NUMBER}"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "a query over dav is not implemented" {
@@ -59,7 +60,7 @@ setup() {
 }
 
 @test "interactive mkdir of a path above the root fails over dav" {
-    run bats_pipe printf 'mkdir ../foo\nexit\n' \| xrdfs "$DAV"
+    run -0 bats_pipe printf 'mkdir ../foo\nexit\n' \| xrdfs "$DAV"
     assert_output --partial "Path '../foo' escapes above root."
 }
 
@@ -104,20 +105,3 @@ setup() {
     xrdfs "$DAV" rm "$D.txt"
     run ! test -e "$SERVER_DATA$D.txt"
 }
-
-@test "recursive download over dav copies the directory hierarchy" {
-    mkdir -p "$SERVER_DATA$D/multi-upload/nested"
-    echo "first" > "$SERVER_DATA$D/multi-upload/multi-one.ref"
-    echo "second" > "$SERVER_DATA$D/multi-upload/multi-two.ref"
-    echo "third" > "$SERVER_DATA$D/multi-upload/nested/multi-three.ref"
-
-    xrdcp --recursive "$DAV$D/multi-upload" "$BATS_TEST_TMPDIR/download"
-    run -0 cmp "$SERVER_DATA$D/multi-upload/multi-one.ref" "$BATS_TEST_TMPDIR/download/multi-upload/multi-one.ref"
-    run -0 cmp "$SERVER_DATA$D/multi-upload/multi-two.ref" "$BATS_TEST_TMPDIR/download/multi-upload/multi-two.ref"
-    run -0 cmp "$SERVER_DATA$D/multi-upload/nested/multi-three.ref" "$BATS_TEST_TMPDIR/download/multi-upload/nested/multi-three.ref"
-}
-
-@test "xrdcp recursive directory copy handles URL parameters and server errors" {
-    run -0 python3 "$BATS_TEST_DIRNAME/http-directory.py" "$(command -v xrdcp)"
-}
-

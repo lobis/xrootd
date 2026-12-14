@@ -1,28 +1,41 @@
 #!/usr/bin/env bash
 
 # The preload library of XrdPosix, which makes POSIX calls of a program work
-# with root:// URLs, through the helpers xrdposix-cat and xrdposix-statx. The
-# tests share one server.
+# with root:// URLs, through the helpers xrdposix-cat and xrdposix-statx. Each
+# test has its own server.
 
 load ../setup/server.bash
+
+# A library in LD_PRELOAD comes before the libraries of a program, thus its
+# functions hide the ones of XrdPosixPreload, which the helpers link. For
+# example, libsandbox.so of the Portage sandbox sends open() directly to libc.
+# Thus XrdPosixPreload must then come first in LD_PRELOAD too.
+if [[ -n "${LD_PRELOAD:-}" ]]; then
+    xrdposix-cat() {
+        LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-cat "$@"
+    }
+    xrdposix-statx() {
+        LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-statx "$@"
+    }
+fi
 
 setup_file() {
     # XrdPosix does not support musl libc yet
     ! { cc -dumpmachine 2>/dev/null | grep -q musl; } || skip 'XrdPosix does not support musl'
-
-    start_server server server
-    echo 'This is a remote text file.' > "$SERVER_DATA/remote.txt"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server
+    echo 'This is a remote text file.' > "$SERVER_DATA/remote.txt"
+
     cd "$BATS_TEST_TMPDIR"
     echo 'This is a local text file.' > local.txt
     ln -s "$SERVER_URL//remote.txt" local-to-remote.txt
     ln -s "$SERVER_URL//does/not/exist" local-to-stale.txt
+}
+
+teardown() {
+    stop_servers
 }
 
 require_statx() {

@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 
 # GET requests with several byte ranges, which the server answers with a
-# multipart body. The tests share one server, with a file of 26 bytes.
+# multipart body. Each test has its own server, with a file of 26 bytes.
 
 load ../setup/server.bash
 
 setup_file() {
     require_plugin libXrdHttp
     require_commands curl
-    start_server server server http server.cfg
+}
+
+setup() {
+    start_server http.cfg http-server.cfg
     printf 'abcdefghijklmnopqrstuvw987' > "$SERVER_DATA/alphabet.txt"
 }
 
-teardown_file() {
+teardown() {
     stop_servers
 }
 

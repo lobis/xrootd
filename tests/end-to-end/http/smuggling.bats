@@ -2,25 +2,26 @@
 
 # Request smuggling: requests with ambiguous framing, each followed on the same
 # connection by a second, smuggled request. The server must reject the first
-# one and must not execute the second one. Each test uses a new connection,
-# and the tests share one server.
+# one and must not execute the second one. Each test uses a new connection
+# and has its own server.
 
 load ../setup/server.bash
 
 setup_file() {
     require_plugin libXrdHttp
     require_commands curl python3
-    start_server server server http server.cfg
-    mkdir "$SERVER_DATA/smuggling"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server http.cfg http-server.cfg
+    mkdir "$SERVER_DATA/smuggling"
+
     D="smuggling/t${BATS_TEST_NUMBER}"
     mkdir "$SERVER_DATA/$D"
+}
+
+teardown() {
+    stop_servers
 }
 
 # Send the request (printf format with %s for the directory) over a new TCP

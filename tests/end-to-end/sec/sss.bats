@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# The sss security protocol, with a shared secret in a keytab. The tests share
-# one server, which accepts only sss, and the keytab of the file.
+# The sss security protocol, with a shared secret in a keytab. Each test has
+# its own server, which accepts only sss, and the keytab of the file.
 
 load ../setup/server.bash
 
@@ -9,17 +9,13 @@ export XrdSecPROTOCOL=sss
 export XrdSecSSSKT="$BATS_FILE_TMPDIR/sss.keytab"
 
 setup_file() {
-    # a default key, a key for a user to delete, and a key for this user
+    # a default key, a key for a user to delete, and a key for this user. The
+    # user to delete has a name which is not an account, such as the user
+    # xrootd of a container which runs the tests.
     xrdsssadmin add "$XrdSecSSSKT" <<< y > /dev/null
-    xrdsssadmin -u xrootd -g xrootd add "$XrdSecSSSKT" > /dev/null
+    xrdsssadmin -u deleted -g deleted add "$XrdSecSSSKT" > /dev/null
     xrdsssadmin -u "$(id -un)" -g "$(id -gn)" add "$XrdSecSSSKT" > /dev/null
-    xrdsssadmin -u xrootd -g xrootd del "$XrdSecSSSKT" > /dev/null
-
-    start_server server server sss.cfg
-}
-
-teardown_file() {
-    stop_servers
+    xrdsssadmin -u deleted -g deleted del "$XrdSecSSSKT" > /dev/null
 }
 
 # Write a keytab of one line, which only the owner can read
@@ -28,9 +24,15 @@ write_keytab() {
 }
 
 setup() {
+    start_server sss.cfg
+
     cd "$BATS_TEST_TMPDIR"
     FILE="//t${BATS_TEST_NUMBER}"
     echo 'sss protocol' > local.txt
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "xrdsssadmin list shows the key of the user" {
@@ -49,7 +51,7 @@ setup() {
 
 @test "xrdsssadmin del removes the key of a user" {
     run -0 xrdsssadmin list "$XrdSecSSSKT"
-    refute_output --partial ' xrootd '
+    refute_output --partial ' deleted '
 }
 
 @test "the client authenticates with sss" {

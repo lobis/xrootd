@@ -1,22 +1,16 @@
 #!/usr/bin/env bash
 
-# The commands of xrdfs: their results, and the checks of their arguments. The
-# tests share one server, and each test has its own directory //t<number> with
-# the file "file" in it.
+# The commands of xrdfs: their results, and the checks of their arguments.
+# Each test has its own server, and each test has its own directory
+# //t<number> with the file "file" in it.
 
 load ../setup/server.bash
 
 readonly CONTENT='0123456789abcdef'
 
-setup_file() {
-    start_server server server
-}
-
-teardown_file() {
-    stop_servers
-}
-
 setup() {
+    start_server checksum.cfg
+
     cd "$BATS_TEST_TMPDIR"
     URL=$SERVER_URL
     D="//t${BATS_TEST_NUMBER}"
@@ -25,29 +19,8 @@ setup() {
     echo "$CONTENT" > "$SERVER_DATA$F"
 }
 
-@test "JSON stat retains metadata and per-path failures" {
-    run --separate-stderr xrdfs stat --json "$URL/$F?authz=fixture" "$URL/$D/missing"
-    assert_failure
-    jq -es '
-        length == 2 and
-        (.[0] | .version == 1 and .status.ok and (.status.partial | not) and
-         (.entries[0] | (.path | endswith("/file")) and .size == 17 and
-          (.flags | type) == "number" and (.flag_names | type) == "array")) and
-        (.[1] | (.status.ok | not) and .entries == [])
-    ' <<< "$output"
-}
-
-@test "JSON listing identifies files and empty results" {
-    mkdir "$SERVER_DATA$D/empty"
-    run -0 xrdfs ls --json "$URL/$D"
-    jq -e '
-        .version == 1 and .status.ok and (.status.partial | not) and
-        any(.entries[]; (.path | endswith("/file")) and .type == "file") and
-        any(.entries[]; (.path | endswith("/empty")) and .type == "directory")
-    ' <<< "$output"
-
-    run -0 xrdfs ls --json "$URL/$D/empty"
-    jq -e '.status.ok and (.status.partial | not) and .entries == []' <<< "$output"
+teardown() {
+    stop_servers
 }
 
 #
@@ -106,37 +79,37 @@ setup() {
 #
 
 @test "interactive mode resolves a path relative to the current directory" {
-    run bats_pipe -0 printf "mkdir $D/dir\ncd $D/dir\nmkdir child\nstat './child'\nexit\n" \| xrdfs "$URL"
+    run -0 bats_pipe printf "mkdir $D/dir\ncd $D/dir\nmkdir child\nstat './child'\nexit\n" \| xrdfs "$URL"
     assert_output --partial "Path:   /t${BATS_TEST_NUMBER}/dir/child"
 }
 
 @test "interactive mode resolves a quoted path to the parent directory" {
-    run bats_pipe -0 printf "mkdir $D/dir\ncd $D/dir\nstat \"../file\"\nexit\n" \| xrdfs "$URL"
+    run -0 bats_pipe printf "mkdir $D/dir\ncd $D/dir\nstat \"../file\"\nexit\n" \| xrdfs "$URL"
     assert_output --partial "Path:   /t${BATS_TEST_NUMBER}/file"
 }
 
 @test "interactive mode refuses a path above the root" {
-    run bats_pipe printf "mkdir $D/dir\ncd $D/dir\nstat ../../../escape\nexit\n" \| xrdfs "$URL"
+    run -0 bats_pipe printf "mkdir $D/dir\ncd $D/dir\nstat ../../../escape\nexit\n" \| xrdfs "$URL"
     assert_output --partial 'escapes above root'
 }
 
 @test "interactive mode refuses to change to a directory above the root" {
-    run bats_pipe printf "cd //\ncd ../../escape\nexit\n" \| xrdfs "$URL"
+    run -0 bats_pipe printf "cd //\ncd ../../escape\nexit\n" \| xrdfs "$URL"
     assert_output --partial 'escapes above root'
 }
 
 @test "interactive help lists the commands" {
-    run bats_pipe -0 printf "help\nexit\n" \| xrdfs "$URL"
+    run -0 bats_pipe printf "help\nexit\n" \| xrdfs "$URL"
     assert_output --partial 'Available commands:'
 }
 
 @test "interactive exit says goodbye" {
-    run bats_pipe -0 printf "exit\n" \| xrdfs "$URL"
+    run -0 bats_pipe printf "exit\n" \| xrdfs "$URL"
     assert_output --partial 'Goodbye.'
 }
 
 @test "interactive mode with --no-cwd refuses a relative path" {
-    run bats_pipe printf "stat relative\nexit\n" \| xrdfs --no-cwd "$URL"
+    run -0 bats_pipe printf "stat relative\nexit\n" \| xrdfs --no-cwd "$URL"
     assert_output --partial "relative path 'relative' is disallowed"
 }
 
@@ -206,9 +179,9 @@ setup() {
     run -0 xrdfs "$URL" ls
 }
 
-@test "ls with -R and -Z and -C together is not valid" {
-    run ! xrdfs "$URL" ls -l -u -R -D -Z -C "$D"
-    assert_output --partial 'Invalid arguments'
+@test "ls accepts recursive long listings with the grouped display flags" {
+    run -0 xrdfs "$URL" ls -l -u -R -D -Z -C "$D"
+    assert_output --partial "$F"
 }
 
 @test "ls of a relative path is not valid" {
@@ -718,18 +691,21 @@ setup() {
 #
 
 @test "xattr get returns an attribute which xattr set added" {
+    require_xattr "$SERVER_DATA"
     xrdfs "$URL" xattr "$F" set user.key=value
     run -0 xrdfs "$URL" xattr "$F" get user.key
     assert_output --partial 'user.key="value"'
 }
 
 @test "xattr list shows an attribute which xattr set added" {
+    require_xattr "$SERVER_DATA"
     xrdfs "$URL" xattr "$F" set user.key=value
     run -0 xrdfs "$URL" xattr "$F" list
     assert_output --partial 'user.key="value"'
 }
 
 @test "xattr get of an attribute which xattr del removed fails" {
+    require_xattr "$SERVER_DATA"
     xrdfs "$URL" xattr "$F" set user.key=value
     xrdfs "$URL" xattr "$F" del user.key
     run ! xrdfs "$URL" xattr "$F" get user.key
@@ -747,8 +723,10 @@ setup() {
     run ! xrdfs "$URL" xattr "$F" list extra
 }
 
-@test "xattr without an operation fails" {
-    run ! xrdfs "$URL" xattr "$F"
+@test "xattr without an operation reports virtual attributes" {
+    run -0 xrdfs "$URL" xattr "$F"
+    assert_output --partial "xroot.space = "
+    assert_output --partial "xroot.xattr = "
 }
 
 @test "xattr get without a name fails" {

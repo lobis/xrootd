@@ -31,7 +31,7 @@ CONF
     # has the hash of the subject as its name.
     printf 'u %s.0 /localhost lr /protected lr\n' "$hash" > "$BATS_FILE_TMPDIR/protected.authdb"
 
-    start_server server server http tls scitokens.cfg
+    start_server http.cfg tls.cfg scitokens-authz.cfg
 
     mkdir -p "$SERVER_DATA/protected" "$SERVER_DATA/localhost"
     echo 'Hello, World' > "$SERVER_DATA/protected/hello_world.txt"
@@ -78,6 +78,14 @@ status() {
 @test "a create token cannot read over roots" {
     BEARER_TOKEN_FILE="$BATS_FILE_TMPDIR/create.token" xrdcp local.txt "$ROOTS//protected/subdir/root$N.txt"
     BEARER_TOKEN_FILE="$BATS_FILE_TMPDIR/create.token" run ! xrdcp "$ROOTS//protected/subdir/root$N.txt" copy.txt
+}
+
+@test "an explicit roots token file overrides the ambient token" {
+    local target="$ROOTS//protected/subdir/root$N.txt"
+    BEARER_TOKEN_FILE="$BATS_FILE_TMPDIR/create.token" xrdcp local.txt "$target"
+    BEARER_TOKEN_FILE="$BATS_FILE_TMPDIR/create.token" \
+        xrdcp "$target?xrd.ztn=$BATS_FILE_TMPDIR/read.token" copy.txt
+    run -0 cmp local.txt copy.txt
 }
 
 @test "a read token reads the uploaded file over roots" {

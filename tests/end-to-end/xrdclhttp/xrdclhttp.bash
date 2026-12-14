@@ -21,6 +21,8 @@ start_https_cache() {
     require_plugin libXrdAccSciTokens
     require_plugin libXrdHttpTapeApi
     require_plugin libXrdPfc
+    # a file of the cache in a space has the attribute XrdFrm.Pfn
+    require_xattr "$BATS_FILE_TMPDIR"
 
     export TAPE="$BATS_FILE_TMPDIR/tape" DISK="$BATS_FILE_TMPDIR/tape/disk"
     mkdir -p "$TAPE/archive/test/tape" "$DISK/test" "$DISK/test-public/subdir/test3" \
@@ -41,10 +43,10 @@ start_https_cache() {
     # /tmp/x509up_u<uid>, which the test CA cannot verify, thus point the
     # servers at a proxy which cannot exist.
     export XRD_HTTPSLOWRATEBYTESSEC=1024 XRD_HTTPSTALLTIMEOUT=2
-    local snippets=(http-port.cfg tls https-tpc scitokens authdb.cfg)
-    X509_USER_PROXY=/dev/null/x509 start_server origin server "${snippets[@]}" origin.cfg || return 1
+    local snippets=(http-port.cfg tls.cfg https-tpc.cfg scitokens.cfg authdb.cfg)
+    X509_USER_PROXY=/dev/null/x509 start_server origin "${snippets[@]}" origin.cfg || return 1
     export ORIGIN="https://localhost:$ORIGIN_PORT"
-    X509_USER_PROXY=/dev/null/x509 start_server cache cache "${snippets[@]}" ztn cache.cfg || return 1
+    X509_USER_PROXY=/dev/null/x509 start_server cache cache "${snippets[@]}" ztn.cfg https-cache.cfg || return 1
     unset XRD_HTTPSLOWRATEBYTESSEC XRD_HTTPSTALLTIMEOUT
 
     export ENV_FILE="$BATS_FILE_TMPDIR/env"
@@ -68,5 +70,4 @@ make_https_data() {
     echo 'Hello, World' > "$DISK/test-public/hello_world.txt"
     touch "$DISK/test-public/subdir/test1"
     echo 'Hello, world!' > "$DISK/test-public/subdir/test2"
-    make_random_file "$DISK/test-public/hello_world-1mb.txt" $(( 4 << 20 ))
 }

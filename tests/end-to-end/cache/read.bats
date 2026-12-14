@@ -144,6 +144,7 @@ setup() {
 
 @test "concurrent readers of the same blocks fetch them once" {
     xrdpfc-read multi "$CACHE_URL//$F" out.dat 4 $((2 * BLOCK))
+    wait_for_read "$F" $((4 * 2 * BLOCK))
     run -0 fetched_total "$F"
     assert_output $((2 * BLOCK))
 }

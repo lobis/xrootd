@@ -1,25 +1,23 @@
 #!/usr/bin/env bash
 
-# Namespace operations on a file. The tests share one server, and each test
+# Namespace operations on a file. Each test has its own server, and each test
 # has its own file on it.
 
 load ../setup/server.bash
 
 # 128 bytes, thus truncate and tail have data to work on
-CONTENT=$(printf 'abcdefghijklmnop%.0s' {1..8})
-readonly CONTENT
-
-setup_file() {
-    start_server server server
-}
-
-teardown_file() {
-    stop_servers
-}
+# shellcheck disable=SC2155 # printf does not fail
+readonly CONTENT=$(printf 'abcdefghijklmnop%.0s' {1..8})
 
 setup() {
+    start_server checksum.cfg
+
     FILE="/t${BATS_TEST_NUMBER}.dat"
     printf '%s' "$CONTENT" | xrdcp - "$SERVER_URL/$FILE"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "stat reports the size of the file" {
@@ -28,6 +26,7 @@ setup() {
 }
 
 @test "xattr list shows the file" {
+    require_xattr "$SERVER_DATA"
     run -0 xrdfs "$SERVER_URL" xattr "$FILE" list
     assert_output --partial "# file: $FILE"
 }

@@ -3,8 +3,8 @@
 load ../../setup/server.bash
 
 setup_file() {
-	start_server src server tpc
-	start_server dst server tpc
+	start_server src tpc.cfg trace-ofs.cfg
+	start_server dst tpc.cfg trace-ofs.cfg
 }
 
 teardown_file() {

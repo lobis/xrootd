@@ -2,11 +2,11 @@
 
 load ../setup/server.bash
 
-setup_file() {
-    start_server server server realtime.cfg
+setup() {
+    start_server realtime.cfg
 }
 
-teardown_file() {
+teardown() {
     stop_servers
 }
 

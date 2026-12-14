@@ -2,7 +2,7 @@
 
 # The X-Transfer-Status trailer, which reports the end of a transfer, and
 # read failures with and without it. The fault injection of libXrdOssTests
-# fails every read of fail_read.txt after offset 0. The tests share one
+# fails every read of fail_read.txt after offset 0. Each test has its own
 # server.
 
 load ../setup/server.bash
@@ -12,17 +12,18 @@ readonly SIZE=4194304
 setup_file() {
     require_plugin libXrdHttp
     require_commands curl
-    start_server server server http server.cfg
-    printf 'abcdefghijklmnopqrstuvw987' > "$SERVER_DATA/alphabet.txt"
-    printf "%1048576s" " " | sed 's/ /blah/g' > "$SERVER_DATA/fail_read.txt"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server http.cfg http-server.cfg faults.cfg
+    printf 'abcdefghijklmnopqrstuvw987' > "$SERVER_DATA/alphabet.txt"
+    printf "%1048576s" " " | sed 's/ /blah/g' > "$SERVER_DATA/fail_read.txt"
+
     cd "$BATS_TEST_TMPDIR"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "a GET with trailers reports a complete transfer" {
@@ -58,12 +59,20 @@ keepalive() {
     assert_output 2
 }
 
-@test "a GET with trailers of a file which fails to read has a correct framing" {
+# Read the verbose output of curl for the two requests of keepalive, which
+# must both have a response.
+keepalive_log() {
     keepalive || true
-    run ! grep -F 'Leftovers after chunking' stderr.txt
+    run -0 cat stderr.txt
+    assert_equal "$(grep -c '^< HTTP/1.1 200' stderr.txt)" 2
+}
+
+@test "a GET with trailers of a file which fails to read has a correct framing" {
+    keepalive_log
+    refute_output --partial 'Leftovers after chunking'
 }
 
 @test "a GET with trailers of a file which fails to read keeps the connection" {
-    keepalive || true
-    run ! grep -F 'Connection died' stderr.txt
+    keepalive_log
+    refute_output --partial 'Connection died'
 }

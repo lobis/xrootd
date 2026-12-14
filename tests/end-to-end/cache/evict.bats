@@ -58,6 +58,7 @@ evict() {
 @test "an only-if-cached read fetches nothing from the origin" {
     fill
     xrdcp -f "$CACHE_URL//$F?only-if-cached" out.dat
+    wait_for_close "$F" 2
     run -0 fetched_total "$F"
     assert_output $((32 * BLOCK))
 }
@@ -94,6 +95,7 @@ evict() {
     evict
     wait_for 10 test ! -e "$(cinfo "$F")"
     xrdcp -f "$CACHE_URL//$F" out.dat
+    wait_for_records "$F" 2
     run -0 fetched_total "$F"
     assert_output $((2 * 32 * BLOCK))
 }

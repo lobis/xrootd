@@ -254,3 +254,20 @@ TEST(UtilTest, TrimmingPreservesNonAsciiBytes)
   EXPECT_EQ(XrdClHttp::trim_view(" \xff "), "\xff");
   EXPECT_EQ(XrdClHttp::ltrim_view(" \xff "), "\xff ");
 }
+
+TEST(HeaderParserTest, RejectsUnsatisfiedRangeOnSuccessfulResponse)
+{
+  XrdClHttp::HeaderParser parser;
+  ASSERT_TRUE(parser.Parse("HTTP/1.1 206 Partial Content\r\n"));
+  EXPECT_FALSE(parser.Parse("Content-Range: bytes */32\r\n"));
+  EXPECT_FALSE(parser.GetUnsatisfiedRangeLength());
+}
+
+TEST(HeaderParserTest, RecognizesPropfindAfterACommaAndSpaceInAllow)
+{
+  XrdClHttp::HeaderParser parser;
+  ASSERT_TRUE(parser.Parse("HTTP/1.1 200 OK\r\n"));
+  ASSERT_TRUE(parser.Parse("Allow: MKCOL, PROPFIND, PUT\r\n"));
+  ASSERT_TRUE(parser.Parse("\r\n"));
+  EXPECT_TRUE(parser.GetAllowedVerbs().IsSet(XrdClHttp::VerbsCache::HttpVerb::kPROPFIND));
+}

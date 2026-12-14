@@ -26,13 +26,13 @@ GTEST_COPIES=(
 #
 # Start the cluster, make the test data, and export the settings.
 start_gtest_cluster() {
-    start_meta_manager metaman gtest/node.cfg
-    start_manager man1 metaman gtest/node.cfg
-    start_manager man2 metaman gtest/node.cfg
-    start_data_server srv1 man1 gtest/node.cfg
-    start_data_server srv2 man1 gtest/node.cfg
-    start_data_server srv3 man2 gtest/node.cfg
-    start_data_server srv4 man2 gtest/node.cfg
+    start_meta_manager metaman gtest/node.cfg checksum.cfg checkpoint.cfg
+    start_manager man1 metaman gtest/node.cfg checksum.cfg checkpoint.cfg
+    start_manager man2 metaman gtest/node.cfg checksum.cfg checkpoint.cfg
+    start_data_server srv1 man1 gtest/node.cfg checksum.cfg checkpoint.cfg
+    start_data_server srv2 man1 gtest/node.cfg checksum.cfg checkpoint.cfg
+    start_data_server srv3 man2 gtest/node.cfg checksum.cfg checkpoint.cfg
+    start_data_server srv4 man2 gtest/node.cfg checksum.cfg checkpoint.cfg
     wait_for_cluster metaman 4 || return 1
     make_gtest_data || return 1
 

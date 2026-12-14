@@ -8,6 +8,7 @@ on:
       - CMakeLists.txt
       - 'cmake/**'
       - 'src/**'
+      - MANIFEST.in
       - setup.py
       - pyproject.toml
       - 'python/**'
@@ -17,9 +18,11 @@ on:
       - CMakeLists.txt
       - 'cmake/**'
       - 'src/**'
+      - MANIFEST.in
       - setup.py
       - pyproject.toml
       - 'python/**'
+      - .github/workflows/python.yml
   workflow_dispatch:
   release:
     types:
@@ -93,6 +96,8 @@ jobs:
 
   sdist:
     name: Source distribution
+    outputs:
+      versions: ${{ steps.matrix.outputs.versions }}
     runs-on: ubuntu-latest
 
     permissions:
@@ -105,6 +110,22 @@ jobs:
         fetch-depth: 0
         fetch-tags: true
 
+    - name: Select wheel test versions
+      id: matrix
+      env:
+        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      run: |
+        # Test all platforms with one interpreter for native-only changes.
+        # Releases, manual runs and unavailable bases use the full matrix.
+        versions='["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]'
+        if [ -n "$BASE" ] && git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null &&
+           git diff --quiet "$BASE" HEAD -- python cmake CMakeLists.txt \
+             ':(glob)src/**/CMakeLists.txt' setup.py pyproject.toml MANIFEST.in \
+             .github/workflows/python.yml; then
+          versions='["3.13"]'
+        fi
+        echo "versions=$versions" >> "$GITHUB_OUTPUT"
+
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
@@ -114,6 +135,9 @@ jobs:
       run: python -m pip install build
 
     - name: Build source distribution tarball
+      env:
+        # git describe can select the final tag when it shares the RC's commit.
+        XRDVERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
       run: |
         git config --global --add safe.directory "$GITHUB_WORKSPACE"
         ./genversion.sh >| VERSION
@@ -138,7 +162,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [ "3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15" ]
+        version: ${{ fromJSON(needs.sdist.outputs.versions) }}
         platform:
           - arch: arm64
             runs_on: ubuntu-26.04-arm
@@ -204,7 +228,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [ "3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15" ]
+        version: ${{ fromJSON(needs.sdist.outputs.versions) }}
         platform:
           - arch: arm64
             runs_on: macos-15

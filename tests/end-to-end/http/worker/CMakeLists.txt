@@ -1,1 +1,1 @@
-add_bats_test(redirect.bats)
+add_bats_tests(redirect.bats)

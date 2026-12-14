@@ -12,7 +12,7 @@ setup_file() {
     require_commands xrootdfs fusermount
     [[ -w /dev/fuse ]] || skip 'no FUSE device'
 
-    start_server server server
+    start_server
 
     export MOUNT="$BATS_FILE_TMPDIR/mnt"
     mkdir "$MOUNT"

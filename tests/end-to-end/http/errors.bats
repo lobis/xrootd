@@ -3,7 +3,7 @@
 # HTTP status codes of failures. The fault injection of libXrdOssTests fails
 # by the name of the file: reads of fail_read.txt after offset 0, the
 # creation of no_inode.txt and out_of_inode_quota.txt, and writes after 2 MiB
-# to out_of_space_quota.txt. The tests share one server.
+# to out_of_space_quota.txt. Each test has its own server.
 
 load ../setup/server.bash
 
@@ -17,21 +17,22 @@ export XRD_PLUGINCONFDIR="$SETUP_DIR/client-plugins"
 setup_file() {
     require_plugin libXrdHttp
     require_commands curl
-    start_server server server http server.cfg
-    mkdir "$SERVER_DATA/readonly" "$SERVER_DATA/dir"
-    printf "%1048576s" " " | sed 's/ /blah/g' > "$SERVER_DATA/fail_read.txt"
     # bigger than 2 MiB, after which the fault injection fails writes
     make_random_file "$BATS_FILE_TMPDIR/5mb.dat" $(( 5 * 1024 * 1024 ))
-    cp "$BATS_FILE_TMPDIR/5mb.dat" "$SERVER_DATA/5mb.dat"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server http.cfg http-server.cfg checksum.cfg faults.cfg
+    mkdir "$SERVER_DATA/readonly" "$SERVER_DATA/dir"
+    printf "%1048576s" " " | sed 's/ /blah/g' > "$SERVER_DATA/fail_read.txt"
+    cp "$BATS_FILE_TMPDIR/5mb.dat" "$SERVER_DATA/5mb.dat"
+
     cd "$BATS_TEST_TMPDIR"
     N=$BATS_TEST_NUMBER
+}
+
+teardown() {
+    stop_servers
 }
 
 # Print the HTTP status of a request with the given curl arguments

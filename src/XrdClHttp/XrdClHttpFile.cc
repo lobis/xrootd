@@ -170,26 +170,6 @@ private:
     XrdCl::ResponseHandler *m_handler;
 };
 
-// A response handler for close operations that require creating a zero-length
-// object.
-class CloseCreateHandler : public XrdCl::ResponseHandler {
-public:
-    CloseCreateHandler(XrdCl::ResponseHandler *handler)
-        : m_handler(handler)
-    {}
-
-    virtual void HandleResponse(XrdCl::XRootDStatus *status_raw, XrdCl::AnyObject *response_raw) {
-        std::unique_ptr<CloseCreateHandler> self(this);
-        std::unique_ptr<XrdCl::XRootDStatus> status(status_raw);
-        std::unique_ptr<XrdCl::AnyObject> response(response_raw);
-
-        if (m_handler) m_handler->HandleResponse(status.release(), nullptr);
-    }
-
-private:
-    XrdCl::ResponseHandler *m_handler;
-};
-
 } // anonymous namespace
 
 // Note: these values are typically overwritten by `CurlFactory::CurlFactory`;
@@ -200,7 +180,7 @@ struct timespec XrdClHttp::File::m_fed_timeout = {5, 0};
 
 
 File::~File() noexcept {
-    auto handler = m_put_handler.load(std::memory_order_acquire);
+    auto handler = std::atomic_load(&m_put_handler);
     if (handler) {
         // We must wait for all ongoing writes to complete; the XrdCl::File
         // destructor will trigger a Close() operation when it is called without
@@ -208,7 +188,6 @@ File::~File() noexcept {
         // If the Close() is still ongoing, then the handler will receive a
         // callback after its memory is freed.
         handler->WaitForCompletion();
-        delete handler;
     }
 }
 
@@ -404,12 +383,11 @@ File::Close(XrdCl::ResponseHandler *handler,
     }
     m_is_opened = false;
 
-    std::unique_ptr<XrdCl::XRootDStatus> status(new XrdCl::XRootDStatus{});
     if (m_put_op) {
         // Consuming every write buffer does not complete the HTTP request.
         // Close sends EOF and waits for the final PUT response, including any
         // redirect and errors received after the last Write acknowledgement.
-        auto put_handler = m_put_handler.load(std::memory_order_acquire);
+        auto put_handler = std::atomic_load(&m_put_handler);
         if (!put_handler) {
             return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInternal,
                 0, "PUT operation has no response handler");
@@ -423,10 +401,11 @@ File::Close(XrdCl::ResponseHandler *handler,
         timespec_get(&ts, TIME_UTC);
         ts.tv_sec += timeout;
         m_asize = 0;
-        auto handler_wrapper = new PutResponseHandler(new CloseCreateHandler(handler));
-        m_put_handler.store(handler_wrapper, std::memory_order_release);
+        auto handler_wrapper = std::make_shared<PutResponseHandler>(handler);
+        std::atomic_store(&m_put_handler, handler_wrapper);
         m_put_op.reset(new XrdClHttp::CurlPutOp(
-            handler_wrapper, m_default_put_handler, m_url, nullptr, 0, ts, m_logger,
+            handler_wrapper.get(), std::make_shared<PutDefaultHandler>(handler_wrapper),
+            GetCurrentURL(), nullptr, 0, ts, m_logger,
             GetConnCallout(), &m_default_header_callout
         ));
         handler_wrapper->SetOp(m_put_op);
@@ -436,7 +415,7 @@ File::Close(XrdCl::ResponseHandler *handler,
         try {
             m_queue->Produce(m_put_op);
         } catch (...) {
-            m_put_handler.store(nullptr, std::memory_order_release);
+            std::atomic_store(&m_put_handler, std::shared_ptr<PutResponseHandler>());
             m_logger->Warning(kLogXrdClHttp, "Failed to add put op to queue");
             return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errOSError);
         }
@@ -448,7 +427,7 @@ File::Close(XrdCl::ResponseHandler *handler,
     m_last_url = "";
 
     if (handler) {
-        handler->HandleResponse(status.release(), nullptr);
+        handler->HandleResponse(new XrdCl::XRootDStatus(), nullptr);
     }
     return XrdCl::XRootDStatus();
 }
@@ -813,23 +792,22 @@ File::Write(uint64_t                offset,
     auto url = GetCurrentURL();
     m_logger->Debug(kLogXrdClHttp, "Write %s (%d bytes at offset %lld with timeout %lld)", url.c_str(), size, static_cast<long long>(offset), static_cast<long long>(ts.tv_sec));
 
-    auto handler_wrapper = m_put_handler.load(std::memory_order_relaxed);
+    auto handler_wrapper = std::atomic_load(&m_put_handler);
     if (!handler_wrapper) {
-        handler_wrapper = new PutResponseHandler(handler);
-        PutResponseHandler *expected_value = nullptr;
-        if (!m_put_handler.compare_exchange_strong(expected_value, handler_wrapper, std::memory_order_acq_rel)) {
-            delete handler_wrapper;
+        handler_wrapper = std::make_shared<PutResponseHandler>(handler);
+        std::shared_ptr<PutResponseHandler> expected_value;
+        if (!std::atomic_compare_exchange_strong(&m_put_handler, &expected_value, handler_wrapper)) {
             return expected_value->QueueWrite(std::make_pair(buffer, size), handler, ts);
         }
 
         if (offset != 0) {
-            m_put_handler.store(nullptr, std::memory_order_release);
-            delete handler_wrapper;
+            std::atomic_store(&m_put_handler, std::shared_ptr<PutResponseHandler>());
             m_logger->Warning(kLogXrdClHttp, "Cannot start PUT operation at non-zero offset");
             return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInvalidArgs, 0, "HTTP uploads must start at offset 0");
         }
         m_put_op.reset(new XrdClHttp::CurlPutOp(
-            handler_wrapper, m_default_put_handler, url, static_cast<const char*>(buffer), size, ts, m_logger,
+            handler_wrapper.get(), std::make_shared<PutDefaultHandler>(handler_wrapper),
+            url, static_cast<const char*>(buffer), size, ts, m_logger,
             GetConnCallout(), &m_default_header_callout
         ));
         handler_wrapper->SetOp(m_put_op);
@@ -837,8 +815,7 @@ File::Write(uint64_t                offset,
         try {
             m_queue->Produce(m_put_op);
         } catch (...) {
-            m_put_handler.store(nullptr, std::memory_order_release);
-            delete handler_wrapper;
+            std::atomic_store(&m_put_handler, std::shared_ptr<PutResponseHandler>());
             m_logger->Warning(kLogXrdClHttp, "Failed to add put op to queue");
             return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errOSError);
         }
@@ -871,23 +848,22 @@ File::Write(uint64_t                offset,
     auto url = GetCurrentURL();
     m_logger->Debug(kLogXrdClHttp, "Write %s (%d bytes at offset %lld with timeout %lld)", url.c_str(), static_cast<int>(buffer.GetSize()), static_cast<long long>(offset), static_cast<long long>(ts.tv_sec));
 
-    auto handler_wrapper = m_put_handler.load(std::memory_order_relaxed);
+    auto handler_wrapper = std::atomic_load(&m_put_handler);
     if (!handler_wrapper) {
-        handler_wrapper = new PutResponseHandler(handler);
-        PutResponseHandler *expected_value = nullptr;
-        if (!m_put_handler.compare_exchange_strong(expected_value, handler_wrapper, std::memory_order_acq_rel)) {
-            delete handler_wrapper;
+        handler_wrapper = std::make_shared<PutResponseHandler>(handler);
+        std::shared_ptr<PutResponseHandler> expected_value;
+        if (!std::atomic_compare_exchange_strong(&m_put_handler, &expected_value, handler_wrapper)) {
             return expected_value->QueueWrite(std::move(buffer), handler, ts);
         }
 
         if (offset != 0) {
-            m_put_handler.store(nullptr, std::memory_order_release);
-            delete handler_wrapper;
+            std::atomic_store(&m_put_handler, std::shared_ptr<PutResponseHandler>());
             return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errInvalidArgs, 0, "HTTP uploads must start at offset 0");
         }
         const auto size = buffer.GetSize();
         m_put_op.reset(new XrdClHttp::CurlPutOp(
-            handler_wrapper, m_default_put_handler, url, std::move(buffer), ts, m_logger,
+            handler_wrapper.get(), std::make_shared<PutDefaultHandler>(handler_wrapper),
+            url, std::move(buffer), ts, m_logger,
             GetConnCallout(), &m_default_header_callout
         ));
         handler_wrapper->SetOp(m_put_op);
@@ -895,8 +871,7 @@ File::Write(uint64_t                offset,
         try {
             m_queue->Produce(m_put_op);
         } catch (...) {
-            m_put_handler.store(nullptr, std::memory_order_release);
-            delete handler_wrapper;
+            std::atomic_store(&m_put_handler, std::shared_ptr<PutResponseHandler>());
             m_logger->Warning(kLogXrdClHttp, "Failed to add put op to queue");
             return XrdCl::XRootDStatus(XrdCl::stError, XrdCl::errOSError);
         }
@@ -1250,7 +1225,7 @@ File::PrefetchDefaultHandler::HandleResponse(XrdCl::XRootDStatus *status_raw, Xr
 
 void
 File::PutDefaultHandler::HandleResponse(XrdCl::XRootDStatus *status, XrdCl::AnyObject *response) {
-    auto handler = m_file.m_put_handler.load(std::memory_order_acquire);
+    auto handler = m_handler.lock();
     if (handler) handler->HandleResponse(status, response);
     else {
         delete response;

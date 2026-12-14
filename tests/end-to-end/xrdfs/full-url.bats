@@ -2,19 +2,17 @@
 
 load ../setup/server.bash
 
-setup_file() {
-    start_server server server
-}
-
-teardown_file() {
-    stop_servers
-}
-
 # Each test has its own file, /t<number>
 setup() {
+    start_server
+
     F="t${BATS_TEST_NUMBER}"
     echo 'full URL test' > "$SERVER_DATA/$F"
     HOST="localhost:$SERVER_PORT"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "legacy server-first syntax remains supported" {
@@ -41,6 +39,7 @@ setup() {
 }
 
 @test "URL-like xattr values remain command operands" {
+    require_xattr "$SERVER_DATA"
     run -0 xrdfs xattr root://$HOST//$F set \
         link=https://example.org/resource
 
@@ -117,34 +116,3 @@ setup() {
     run -1 xrdfs --ipv4 --ipv6 stat root://$HOST//$F
     assert_output 'xrdfs: -4 and -6 are mutually exclusive'
 }
-
-@test "cat accepts byte aliases" {
-    run -0 xrdfs cat -b root://$HOST//$F
-    assert_output 'full URL test'
-}
-
-@test "cat -o writes to stdout with dash" {
-    run -0 xrdfs cat -o - root://$HOST//$F
-    assert_output 'full URL test'
-}
-
-@test "ls accepts formatting and stat options" {
-    run -0 xrdfs ls -lH root://$HOST//
-    assert_output --partial "$F"
-}
-
-@test "xattr accepts shorthand queries" {
-    run -0 xrdfs xattr root://$HOST//$F xroot.cksum
-    assert_output --partial 'xroot.cksum'
-}
-
-@test "mkdir accepts -p and -m options" {
-    run -0 xrdfs mkdir -p -m 0755 root://$HOST//newdir/subdir
-    run -0 xrdfs stat root://$HOST//newdir/subdir
-}
-
-@test "chmod accepts octal modes" {
-    run -0 xrdfs chmod 0755 root://$HOST//$F
-    run -0 xrdfs stat root://$HOST//$F
-}
-

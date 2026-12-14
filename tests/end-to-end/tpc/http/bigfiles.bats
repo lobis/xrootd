@@ -7,8 +7,8 @@ export XRD_HTTPCERTFILE="$CREDENTIALS/ca.pem"
 
 setup_file() {
 	require_plugin libXrdHttpTPC
-	start_server src server http http-tpc mirage-xattr.cfg
-	start_server dst server http http-tpc mirage-xattr.cfg
+	start_server src http.cfg http-tpc.cfg mirage-xattr.cfg
+	start_server dst http.cfg http-tpc.cfg mirage-xattr.cfg
 	head -c 1 /dev/zero | xrdcp - "$SRC_HTTP//file_1gb"
 	head -c 1 /dev/zero | xrdcp - "$SRC_HTTP//file_10gb"
 	head -c 1 /dev/zero | xrdcp - "$SRC_HTTP//file_25gb"
@@ -40,20 +40,14 @@ setup() {
 }
 
 @test "pull copy with 10 streams transfers a 1GB file" {
-	skip "known bug: the pull copy with --streams for big files fails - event=MULTISTREAM_FAIL"
-
 	run -0 xrdcp --streams 10 -T only $SRC_HTTP//file_1gb $DST_HTTP//file_dst$N
 }
 
 @test "pull copy with 10 streams transfers a 10GB file" {
-	skip "known bug: the pull copy with --streams for big files fails - event=MULTISTREAM_FAIL"
-
 	run -0 xrdcp --streams 10 -T only $SRC_HTTP//file_10gb $DST_HTTP//file_dst$N
 }
 
 @test "pull copy with 10 streams transfers a 25GB file" {
-	skip "known bug: the pull copy with --streams for big files fails - event=MULTISTREAM_FAIL"
-
 	run -0 xrdcp --streams 10 -T only $SRC_HTTP//file_25gb $DST_HTTP//file_dst$N
 }
 

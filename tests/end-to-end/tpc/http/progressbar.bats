@@ -10,8 +10,8 @@ setup_file() {
 		skip "not running on macos"
 	fi
 	require_plugin libXrdHttpTPC
-	start_server src server http http-tpc mirage-xattr.cfg
-	start_server dst server http http-tpc mirage-xattr.cfg
+	start_server src http.cfg http-tpc.cfg mirage-xattr.cfg
+	start_server dst http.cfg http-tpc.cfg mirage-xattr.cfg
 	head -c 1048576 /dev/zero | xrdcp - "$SRC_HTTP//file_src"
 }
 

@@ -6,11 +6,11 @@
 load ../setup/server.bash
 
 setup() {
-    start_server server server
+    start_server
 
-    for i in 1 2 3; do
-        echo "file $i" > "$SERVER_DATA/exists$i"
-    done
+    echo "file 1" > "$SERVER_DATA/exists1"
+    echo "file 2" > "$SERVER_DATA/exists2"
+    echo "file 3" > "$SERVER_DATA/exists3"
 }
 
 teardown() {

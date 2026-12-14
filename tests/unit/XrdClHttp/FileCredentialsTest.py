@@ -180,6 +180,23 @@ def main():
                     assert source.payload == target.payload == PAYLOAD
                     assert not (source.denied or target.denied)
                     assert not (source.leaked or target.leaked)
+                    # A zero-byte transfer creates the PUT during Close,
+                    # after the original URL has been stripped of options.
+                    empty = root / "empty"
+                    empty.touch()
+                    result = subprocess.run(
+                        [args.xrdcp, "--nopbar", "--force",
+                         str(empty), urls[1]],
+                        env=environment,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        timeout=15,
+                    )
+                    assert result.returncode == 0, result.stderr.decode(
+                        errors="replace"
+                    )
+                    assert target.payload == b""
+                    assert not (target.denied or target.leaked)
                     print(
                         "PASS redirect={} source={} target={}".format(
                             redirect, src_auth, dst_auth

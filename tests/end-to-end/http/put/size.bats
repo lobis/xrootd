@@ -3,7 +3,7 @@
 # A PUT with a known length tells the OSS the size of the file, with
 # ?oss.asize=<length> on the open; a chunked PUT cannot. The log does not
 # show the CGI, but the length of the open request (dlen), which grows by the
-# length of the CGI. The tests share one server.
+# length of the CGI. Each test has its own server.
 
 load ../../setup/server.bash
 
@@ -12,17 +12,18 @@ readonly CONTENT='abcdefghijklmnopqrstuvw987'
 setup_file() {
     require_plugin libXrdHttp
     require_commands curl
-    start_server server server http
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server http.cfg trace-xrootd.cfg
+
     cd "$BATS_TEST_TMPDIR"
     FILE="/t${BATS_TEST_NUMBER}.txt"
     printf '%s' "$CONTENT" > local.txt
+}
+
+teardown() {
+    stop_servers
 }
 
 # The length of the request which opened the file of the test

@@ -25,10 +25,10 @@ setup() {
 
 @test "xrdcp batch test suite passes" {
     local http_plugin=""
-    if [[ -f "$BINARY_DIR/src/XrdClHttp/libXrdClHttp-6.so" ]]; then
-        http_plugin="$BINARY_DIR/src/XrdClHttp/libXrdClHttp-6.so"
-    elif [[ -f "$BINARY_DIR/src/XrdClHttp/libXrdClHttp-6.dylib" ]]; then
-        http_plugin="$BINARY_DIR/src/XrdClHttp/libXrdClHttp-6.dylib"
+    if [[ -f "$BINARY_DIR/lib/libXrdClHttp-6.so" ]]; then
+        http_plugin="$BINARY_DIR/lib/libXrdClHttp-6.so"
+    elif [[ -f "$BINARY_DIR/lib/libXrdClHttp-6.dylib" ]]; then
+        http_plugin="$BINARY_DIR/lib/libXrdClHttp-6.dylib"
     fi
 
     run -0 python3 "$BATS_TEST_DIRNAME/copy_batch.py" "$(command -v xrdcp)" "$http_plugin"

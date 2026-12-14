@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 
 # Static headers of the configuration (http.staticheader), for all verbs or
-# for one verb. The tests share one server.
+# for one verb. Each test has its own server.
 
 load ../setup/server.bash
 
 setup_file() {
     require_plugin libXrdHttp
     require_commands curl
-    start_server server server http server.cfg
+}
+
+setup() {
+    start_server http.cfg http-server.cfg
     printf 'abcdefghijklmnopqrstuvw987' > "$SERVER_DATA/alphabet.txt"
 }
 
-teardown_file() {
+teardown() {
     stop_servers
 }
 

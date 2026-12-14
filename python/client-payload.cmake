@@ -7,40 +7,46 @@ if(PYPI_BUILD AND EXISTS ${CMAKE_SOURCE_DIR}/src/XrdApps/XrdToken.cc
    AND NOT TARGET xrdtoken)
   message(FATAL_ERROR "The token client source is present but xrdtoken is disabled")
 endif()
+
 set(PYXROOTD_PAYLOAD_TARGETS client)
 set(PYXROOTD_PAYLOAD_FILES)
 
 if(TARGET xrdfs AND TARGET xrdcp)
   set(PYXROOTD_COMMANDS xrdfs xrdcp xrdcopy)
-  list(APPEND PYXROOTD_PAYLOAD_TARGETS xrdfs xrdcp)
+  list(APPEND PYXROOTD_PAYLOAD_TARGETS xrdfs xrdcp
+    XrdCl XrdUtils XrdAppUtils XrdXml XrdCrypto XrdCryptoLite
+    XrdPosix XrdPosixPreload)
+
   if(TARGET xrdtoken)
     list(APPEND PYXROOTD_COMMANDS xrdtoken)
     list(APPEND PYXROOTD_PAYLOAD_TARGETS xrdtoken)
   endif()
 
-  # These directories own the client dependencies and loadable plugins. Avoid
-  # server libraries even when packaging a wheel from a full server build.
-  foreach(directory XrdApps XrdCks XrdCl XrdClHttp XrdClS3 XrdCrypto XrdPosix
-                    XrdSec XrdSecgsi XrdSeckrb5 XrdSecpwd XrdSecsss XrdSecunix
-                    XrdSecztn XrdXml)
-    get_property(targets DIRECTORY ${CMAKE_SOURCE_DIR}/src/${directory}
-                 PROPERTY BUILDSYSTEM_TARGETS)
-    foreach(target IN LISTS targets)
-      get_target_property(type ${target} TYPE)
-      if(type STREQUAL "SHARED_LIBRARY" OR type STREQUAL "MODULE_LIBRARY")
-        list(APPEND PYXROOTD_PAYLOAD_TARGETS ${target})
-      endif()
-    endforeach()
+  # Keep the plugins shipped by earlier wheels. Dynamically loaded modules
+  # do not appear in the executables' linked-library dependencies.
+  foreach(plugin XrdSec XrdSecProt XrdSecgsi XrdSecpwd XrdSecsss XrdSecunix
+                 XrdSecztn XrdCryptossl XrdCksCalczcrc32 XrdN2No2p
+                 XrdClProxyPlugin XrdClRecorder XrdSecgsiAUTHZVO XrdSecgsiGMAPDN)
+    list(APPEND PYXROOTD_PAYLOAD_TARGETS ${plugin}-${PLUGIN_VERSION})
   endforeach()
-  list(APPEND PYXROOTD_PAYLOAD_TARGETS XrdUtils)
+  foreach(plugin XrdClHttp XrdClS3 XrdSeckrb5)
+    if(TARGET ${plugin}-${PLUGIN_VERSION})
+      list(APPEND PYXROOTD_PAYLOAD_TARGETS ${plugin}-${PLUGIN_VERSION})
+    endif()
+  endforeach()
 endif()
 
 if(PYPI_BUILD AND (NOT PYXROOTD_COMMANDS OR NOT TARGET XrdClHttp-${PLUGIN_VERSION}))
   message(FATAL_ERROR "PyPI builds require native clients and the HTTP plugin")
 endif()
 
-set(PYXROOTD_PAYLOAD_DIR "${CMAKE_CURRENT_BINARY_DIR}/extension"
-    CACHE PATH "Staging directory for the Python wheel native client payload")
+# Only remove a private directory inside the build tree. The top-level
+# setup.py reads the staged files from build_temp/python/extension.
+if(PYPI_BUILD)
+  set(PYXROOTD_PAYLOAD_DIR "${CMAKE_CURRENT_BINARY_DIR}/extension")
+else()
+  set(PYXROOTD_PAYLOAD_DIR "${CMAKE_CURRENT_BINARY_DIR}/client-wheel/extension")
+endif()
 
 set(PYXROOTD_PAYLOAD_COMMANDS
   COMMAND ${CMAKE_COMMAND} -E rm -rf ${PYXROOTD_PAYLOAD_DIR}
@@ -70,13 +76,11 @@ endif()
 foreach(target IN LISTS PYXROOTD_PAYLOAD_TARGETS)
   get_target_property(type ${target} TYPE)
   if(type STREQUAL "SHARED_LIBRARY")
-    # Preserve the SONAME needed by the loader and the unversioned name used
-    # by dlopen. Copies avoid symlinks, which wheel ZIPs cannot preserve.
+    # Stage one copy under the name used by the runtime linker. Plugins
+    # loaded by name are MODULE targets and keep their original filename.
     list(APPEND PYXROOTD_PAYLOAD_COMMANDS
       COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${target}>
-              ${PYXROOTD_PAYLOAD_DIR}/$<TARGET_SONAME_FILE_NAME:${target}>
-      COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${target}>
-              ${PYXROOTD_PAYLOAD_DIR}/$<TARGET_LINKER_FILE_NAME:${target}>)
+              ${PYXROOTD_PAYLOAD_DIR}/$<TARGET_SONAME_FILE_NAME:${target}>)
   else()
     list(APPEND PYXROOTD_PAYLOAD_COMMANDS
       COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${target}>

@@ -10,9 +10,22 @@ namespace XrdCl
 {
   namespace FSMetadata
   {
-    inline std::string PathOnly( const std::string &path )
+    inline std::string PathOnly( const std::string &path, bool local )
     {
-      return path.substr( 0, path.find( '?' ) );
+      return local ? path : path.substr( 0, path.find( '?' ) );
+    }
+
+    inline bool IsJSONText( const std::string &value )
+    {
+      try
+      {
+        static_cast<void>( nlohmann::json( value ).dump() );
+        return true;
+      }
+      catch( const nlohmann::json::type_error & )
+      {
+        return false;
+      }
     }
 
     inline nlohmann::json Entry( const std::string &path, const StatInfo &info )
@@ -36,16 +49,17 @@ namespace XrdCl
 
       auto optional = []( bool present, const std::string &value ) -> nlohmann::json
       {
-        if( present ) return value;
+        if( present && IsJSONText( value ) ) return value;
         return nullptr;
       };
+      // The legacy StatInfo getters expose epoch seconds as unsigned integers.
       return {
         { "path", path },
         { "type", type },
         { "size", info.GetSize() },
-        { "mtime", info.GetModTime() },
-        { "atime", extended ? info.GetAccessTime() : info.GetModTime() },
-        { "ctime", extended ? info.GetChangeTime() : info.GetModTime() },
+        { "mtime", static_cast<int64_t>( info.GetModTime() ) },
+        { "atime", extended ? nlohmann::json( static_cast<int64_t>( info.GetAccessTime() ) ) : nullptr },
+        { "ctime", extended ? nlohmann::json( static_cast<int64_t>( info.GetChangeTime() ) ) : nullptr },
         { "flags", info.GetFlags() },
         { "flag_names", std::move( names ) },
         { "extended", extended },
@@ -56,6 +70,15 @@ namespace XrdCl
         { "checksum", optional( info.HasChecksum(), info.GetChecksum() ) },
         { "xattrs", nlohmann::json::array() }
       };
+    }
+
+    inline bool AppendEntry( nlohmann::json &entries, const std::string &path,
+                             const StatInfo &info )
+    {
+      // Replacing bytes in a path would give the entry a different name.
+      if( !IsJSONText( path ) ) return false;
+      entries.push_back( Entry( path, info ) );
+      return true;
     }
 
     inline XRootDStatus Print( const XRootDStatus &status,
@@ -71,16 +94,18 @@ namespace XrdCl
         } },
         { "entries", std::move( entries ) }
       };
-      try
-      {
-        std::cout << result.dump() << std::endl;
-      }
-      catch( const nlohmann::json::exception & )
-      {
-        // A text path may contain bytes that JSON cannot represent.
-        return Print( XRootDStatus( stError, errDataError ) );
-      }
+      std::cout << result.dump() << std::endl;
       return std::cout ? status : XRootDStatus( stError, errOSError );
+    }
+
+    inline XRootDStatus PrintEntry( const XRootDStatus &status,
+                                    const std::string &path,
+                                    const StatInfo &info )
+    {
+      auto entries = nlohmann::json::array();
+      if( !AppendEntry( entries, path, info ) )
+        return Print( XRootDStatus( stError, errDataError ) );
+      return Print( status, std::move( entries ) );
     }
   }
 }

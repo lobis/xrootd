@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
 
-# Extended attributes in copies. The tests share one server.
+# Extended attributes in copies. Each test has its own server.
 
 load ../setup/server.bash
 
 setup_file() {
     require_commands setfattr getfattr
-    start_server server server
-    require_xattr "$SERVER_DATA"
-    require_xattr "$BATS_FILE_TMPDIR"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server
+    require_xattr "$SERVER_DATA"
+    require_xattr "$BATS_FILE_TMPDIR"
+
     cd "$BATS_TEST_TMPDIR"
     TARGET="/t${BATS_TEST_NUMBER}.dat"
     echo 'content' > local.dat
     setfattr -n user.color -v blue local.dat
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "upload with --xattr copies a user attribute" {

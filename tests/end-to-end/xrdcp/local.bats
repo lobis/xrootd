@@ -19,9 +19,10 @@ setup() {
     run -0 cmp local.dat a/b/c/copy.dat
 }
 
+# xrdcp exits with the errno, ENOENT; the text of the error differs on musl
 @test "copy of a local file which does not exist fails" {
-    run ! xrdcp missing.dat copy.dat
-    assert_output --partial 'no such file or directory'
+    run -2 xrdcp missing.dat copy.dat
+    assert_output --partial 'processing missing.dat'
 }
 
 @test "copy to an existing file without --force fails" {

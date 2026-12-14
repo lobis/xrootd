@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
 
 # The digital library: the paths /=/ of the server, which show its
-# configuration, logs and process information. The tests share one server.
+# configuration, logs and process information. Each test has its own server.
 
 load ../setup/server.bash
 
 export XrdSecPROTOCOL=sss
 export XrdSecSSSKT="$BATS_FILE_TMPDIR/diglib.keytab"
+export DIGLIB_CONF="$BATS_FILE_TMPDIR/diglib.conf"
 
 setup_file() {
     xrdsssadmin add "$XrdSecSSSKT" <<< y > /dev/null
     xrdsssadmin -u "$(id -un)" -g "$(id -gn)" add "$XrdSecSSSKT" > /dev/null
 
-    echo "all -core allow sss n=$(id -un)" > "$BATS_FILE_TMPDIR/diglib.conf"
-
-    start_server server server diglib.cfg
+    echo "all -core allow sss n=$(id -un)" > "$DIGLIB_CONF"
 }
 
-teardown_file() {
+setup() {
+    start_server diglib.cfg
+}
+
+teardown() {
     stop_servers
 }
 

@@ -8,7 +8,7 @@
 load cache.bash
 
 setup_file() {
-    start_cache checksum.cfg
+    start_cache cschk.cfg
 }
 
 teardown_file() {

@@ -10,15 +10,15 @@ setup_file() {
     require_plugin libXrdHttp
     require_commands curl
     start_collector monitor
-    start_meta_manager metaman http monitor
-    start_manager man1 metaman http monitor
-    start_manager man2 metaman http monitor
-    start_data_server srv2 man1 http monitor
+    start_meta_manager metaman http.cfg monitor.cfg checksum.cfg faults.cfg
+    start_manager man1 metaman http.cfg monitor.cfg checksum.cfg faults.cfg
+    start_manager man2 metaman http.cfg monitor.cfg checksum.cfg faults.cfg
+    start_data_server srv2 man1 http.cfg monitor.cfg checksum.cfg faults.cfg
     # an open of cluster_redirfile2 on srv1 redirects to srv2
     export XRDOSSTESTS_REDIRECT_URL="root://localhost:$SRV2_PORT//cluster_redirfile3"
-    start_data_server srv1 man1 http monitor
-    start_data_server srv3 man2 http monitor
-    start_data_server srv4 man2 http monitor
+    start_data_server srv1 man1 http.cfg monitor.cfg checksum.cfg faults.cfg
+    start_data_server srv3 man2 http.cfg monitor.cfg checksum.cfg faults.cfg
+    start_data_server srv4 man2 http.cfg monitor.cfg checksum.cfg faults.cfg
     wait_for_cluster metaman 4
 }
 
@@ -30,6 +30,11 @@ setup() {
     cd "$BATS_TEST_TMPDIR"
     F="/t${BATS_TEST_NUMBER}.dat"
     make_random_file local.dat 100003
+}
+
+# stop the servers which a test starts itself
+teardown() {
+    stop_servers
 }
 
 # The servers of a manager in the JSON map of xrdmapc, in any order
@@ -127,6 +132,15 @@ servers_of() {
     run -0 cmp local.dat copy.dat
 }
 
+# The meta manager looks up a file which no node told it about, thus the first
+# open waits (kXR_wait). The client must send the open again without
+# kXR_refresh, or the meta manager starts the lookup again at each try, and
+# the open waits until its timeout.
+@test "an open with refresh through the meta manager of a file of a data server succeeds" {
+    cp local.dat "$SRV1_DATA/$F"
+    run -0 xrdcl-api open "$METAMAN_URL/$F" refresh
+}
+
 @test "query checksum crc32c through the meta manager returns the checksum of the file" {
     cp local.dat "$SRV4_DATA/$F"
     run -0 xrdfs "$METAMAN_URL" query checksum "$F?cks.type=crc32c"
@@ -204,29 +218,38 @@ servers_of() {
 # Monitoring of the nodes
 #
 
-# Succeed when a record of the collector matches the extended regular
-# expression
-recorded() {
-    grep -qE "$1" "$MONITOR_RECORDS"
-}
-
+# Earlier tests make the same counters, thus each test compares the count
+# with the one before its request.
 @test "the g-stream of a redirector counts the redirect of an HTTP GET" {
+    local base
     cp local.dat "$SRV3_DATA/$F"
+    base=$(gstream_base "$MONITOR_RECORDS" HTTP_GET_302)
     curl --silent --fail -L -o copy.dat "$METAMAN_HTTP$F"
-    run -0 wait_for 10 recorded '"HTTP_GET_302":\{"count":[1-9]'
+    run -0 wait_for 10 gstream_above "$MONITOR_RECORDS" HTTP_GET_302 "$base"
 }
 
 @test "the g-stream of a redirector counts the redirect of an HTTP PUT" {
+    local base
+    base=$(gstream_base "$MONITOR_RECORDS" HTTP_PUT_307)
     curl --silent --fail -L -T local.dat "$MAN2_HTTP$F"
-    run -0 wait_for 10 recorded '"HTTP_PUT_307":\{"count":[1-9]'
+    run -0 wait_for 10 gstream_above "$MONITOR_RECORDS" HTTP_PUT_307 "$base"
 }
 
 @test "the summary report of a node has the statistics of the HTTP plugin" {
-    run -0 wait_for 10 recorded '"site":"srv1",.*"stats_http_plugin"'
+    run -0 wait_for 10 collected "$MONITOR_RECORDS" '"site":"srv1",.*"stats_http_plugin"'
 }
 
-# The node listens on "xrd.port any", thus it knows the port only after the
-# network binds it (fixed in Xrd)
 @test "the summary report of a node names the port which it listens on" {
-    run -0 wait_for 10 recorded "\"src\":\"[^\"]*:$SRV1_PORT\",[^}]*\"site\":\"srv1\""
+    run -0 wait_for 10 collected "$MONITOR_RECORDS" "\"src\":\"[^\"]*:$SRV1_PORT\",[^}]*\"site\":\"srv1\""
+}
+
+# A node on "xrd.port any" knows its port only after the network binds it
+# (fixed in Xrd). The port is not the one of the setup, thus the test reads
+# it from the startup line of the node.
+@test "the summary report of a node on xrd.port any names the port which it listens on" {
+    local port
+    start_server anyport http.cfg monitor.cfg any-port.cfg
+    port=$(sed -n 's/^------ xrootd anyport@.*:\([0-9]*\) initialization completed.*/\1/p' "$ANYPORT_LOG")
+    assert_regex "$port" '^[1-9][0-9]*$'
+    run -0 wait_for 10 collected "$MONITOR_RECORDS" "\"src\":\"[^\"]*:$port\",[^}]*\"site\":\"anyport\""
 }

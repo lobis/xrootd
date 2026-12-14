@@ -49,7 +49,10 @@ setup() {
 }
 
 @test "a full read of a partial file after a restart fetches only the missing blocks" {
+    local access
+    access=$(( $(cinfo_accesses part.dat) + 1 ))
     xrdcp -f "$CACHE_URL//part.dat" out.dat
+    wait_for_close part.dat "$access"
     # the blocks 0 and 8 came before the restart, the 30 others now
     run -0 fetched_total part.dat
     assert_output $((32 * BLOCK))

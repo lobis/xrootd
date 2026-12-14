@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import venv
 import zipfile
 
 
@@ -87,6 +86,31 @@ def run(command, **kwargs):
     return result
 
 
+def check_plugins(python, payload, env):
+    # Load the installed modules by absolute path so a system installation
+    # cannot mask a missing plugin or a broken library dependency.
+    for name in ('Cl', 'Utils', 'AppUtils', 'Xml', 'Crypto', 'CryptoLite',
+                 'Posix', 'PosixPreload'):
+        suffix = '.*.dylib' if sys.platform == 'darwin' else '.so.*'
+        matches = list(payload.glob(f'libXrd{name}{suffix}'))
+        assert len(matches) == 1, (name, matches)
+        assert not (payload / f'libXrd{name}.so').exists()
+        assert not (payload / f'libXrd{name}.dylib').exists()
+
+    plugins = []
+    for name in ('ClHttp', 'ClS3', 'ClProxyPlugin', 'ClRecorder', 'N2No2p',
+                 'CksCalczcrc32', 'Cryptossl', 'Sec', 'SecProt', 'Secgsi',
+                 'SecgsiAUTHZVO', 'SecgsiGMAPDN', 'Secpwd', 'Secsss',
+                 'Secunix', 'Secztn'):
+        matches = list(payload.glob(f'libXrd{name}-*.so'))
+        assert len(matches) == 1, (name, matches)
+        plugins.extend(matches)
+    plugins.extend(payload.glob('libXrdSeckrb5-*.so'))
+    run([python, '-c', 'import ctypes, sys; '
+         'libs = [ctypes.CDLL(path) for path in sys.argv[1:]]',
+         *plugins], env=env)
+
+
 def check(wheel, directory):
     # A pyproject consumer exercises dependency resolution: the wheel is never
     # explicitly installed into the test environment.
@@ -109,7 +133,7 @@ packages = []
     run([sys.executable, '-m', 'pip', 'wheel', '--no-deps',
          '--no-build-isolation', '--wheel-dir', wheelhouse, consumer])
     environment = directory / 'venv'
-    venv.create(environment, with_pip=True)
+    run([sys.executable, '-m', 'venv', environment])
     binary = environment / 'bin'
     run([binary / 'python', '-m', 'pip', 'install', '--no-index',
          '--find-links', wheelhouse, 'xrootd-cli-consumer'])
@@ -136,17 +160,31 @@ packages = []
                   'from XRootD import client; '
                   'import pyxrootd; assert os.environ == before; '
                   'print(pyxrootd.__path__[0]); '
+                  'print(client.__version__); '
                   'print(client.FileSystem("root://localhost"))'], env=env)
-    payload = result.stdout.splitlines()[0].decode()
+    location, version = result.stdout.splitlines()[:2]
+    payload = Path(location.decode())
+    for name in ('xrdcp', 'xrdcopy'):
+        result = run([binary / name, '--version'], env=env)
+        actual = result.stderr.splitlines()[-1].removeprefix(b'v')
+        assert actual == version, (name, actual, version)
+    check_plugins(binary / 'python', payload, env)
 
     # An explicit plugin directory takes precedence over the bundled defaults.
     plugins = directory / 'plugins'
     plugins.mkdir()
-    override = dict(env, XRD_PLUGINCONFDIR=str(plugins), XRD_LOGLEVEL='Debug')
-    result = run([binary / 'xrdfs', '--help'], env=override)
-    selected = 'Processing plug-in definitions in {}...'
-    assert selected.format(plugins).encode() in result.stderr
-    assert selected.format(payload).encode() not in result.stderr
+    override = dict(env, XRD_PLUGINCONFDIR=str(plugins))
+    run([binary / 'python', '-c', """
+import os
+from unittest.mock import patch
+from XRootD import _cli
+
+with patch('os.execve') as execute:
+    _cli.xrdfs()
+    execute.assert_called_once()
+    child = execute.call_args[0][2]
+    assert child['XRD_PLUGINCONFDIR'] == os.environ['XRD_PLUGINCONFDIR']
+"""], env=override)
 
     # Test stdin and native argument forwarding through both copy entry points.
     for name in ('xrdcp', 'xrdcopy'):
@@ -185,7 +223,7 @@ packages = []
         server.server_close()
         thread.join()
     print('PASS: pyproject dependency, CLI paths/help/stdin, bindings, '
-          'plugin override, bearer-authenticated HTTPS stat/copy' +
+          'plugin loading/override, bearer-authenticated HTTPS stat/copy' +
           (', xrdtoken macaroon request' if has_token else ''))
 
 

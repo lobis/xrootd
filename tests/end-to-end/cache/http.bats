@@ -8,7 +8,7 @@ load cache.bash
 setup_file() {
     require_plugin libXrdHttp
     require_commands curl
-    start_cache http
+    start_cache http.cfg
 }
 
 teardown_file() {

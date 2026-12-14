@@ -12,10 +12,10 @@ setup_file() {
     wait_for_cluster manager 1
     # without the pid file, stop_servers cannot stop another process which
     # reuses the pid
-    stop_pid "$(<"$BATS_FILE_TMPDIR/manager/cmsd.pid")"
+    stop_pid_file "$BATS_FILE_TMPDIR/manager/cmsd.pid"
     rm -f "$BATS_FILE_TMPDIR/manager/cmsd.pid"
     echo 'no cmsd' > "$SERVER_DATA/file"
-    start_server lone server lone.cfg
+    start_server lone lone.cfg
     echo 'no cmsd' > "$LONE_DATA/file"
 }
 
@@ -31,9 +31,9 @@ setup() {
     XRD_REQUESTTIMEOUT=5 run ! xrdcp -f "$MANAGER_URL//file" copy.txt
 }
 
-@test "a manager whose cmsd stopped logs that all managers are dysfunctional" {
+@test "a manager whose cmsd stopped logs that no manager is available" {
     XRD_REQUESTTIMEOUT=5 xrdcp -f "$MANAGER_URL//file" copy.txt || true
-    run -0 grep -F 'All managers are dysfunctional' "$MANAGER_LOG"
+    run -0 grep -F 'No managers available' "$MANAGER_LOG"
 }
 
 @test "the xrootd of a manager whose cmsd stopped keeps running" {

@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
 
-# End-to-end checksums of xrdcp. The tests share one server, with the file
+# End-to-end checksums of xrdcp. Each test has its own server, with the file
 # /ref.dat on it.
 
 load ../setup/server.bash
 
 setup_file() {
-    start_server server server
-
     export REF="$BATS_FILE_TMPDIR/ref.dat"
     make_random_file "$REF" 1000003
-    cp "$REF" "$SERVER_DATA/ref.dat"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server checksum.cfg
+
+    cp "$REF" "$SERVER_DATA/ref.dat"
+
     cd "$BATS_TEST_TMPDIR"
     TARGET="/t${BATS_TEST_NUMBER}.dat"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "download verifies the adler32 checksum" {

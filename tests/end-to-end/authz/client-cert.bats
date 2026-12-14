@@ -15,8 +15,8 @@ setup_file() {
     hash=$(openssl x509 -in "$CREDENTIALS/host.pem" -noout -subject_hash)
     printf 'u %s.0 /protected lr\n' "$hash" > "$BATS_FILE_TMPDIR/client-cert.authdb"
 
-    start_server on server http tls client-cert.cfg
-    start_server off server http tls client-cert.cfg no-client-cert.cfg
+    start_server on http.cfg tls.cfg client-cert.cfg
+    start_server off http.cfg tls.cfg client-cert.cfg no-client-cert.cfg
 
     mkdir "$ON_DATA/protected" "$OFF_DATA/protected"
     echo 'Hello, World' > "$ON_DATA/protected/hello_world.txt"

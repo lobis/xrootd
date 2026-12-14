@@ -7,8 +7,8 @@ export XRD_HTTPCERTFILE="$CREDENTIALS/ca.pem"
 
 setup_file() {
 	require_plugin libXrdHttpTPC
-	start_server src server http http-tpc
-	start_server dst server http http-tpc
+	start_server src http.cfg http-tpc.cfg trace-http.cfg
+	start_server dst http.cfg http-tpc.cfg trace-http.cfg
 	echo 'source content' > "$SRC_DATA/file_src"
 }
 
@@ -26,6 +26,11 @@ setup() {
 @test "pull copy writes the source content to the destination" {
 	run -0 xrdcp -T only $SRC_HTTP//file_src $DST_HTTP//file_dst$N
 	assert_equal "$(cat $DST_DATA/file_dst$N)" 'source content'
+}
+
+@test "pull copy does not require a separate directory stat of the destination" {
+	xrdcp -T only "$SRC_HTTP//file_src" "$DST_HTTP//file_dst$N"
+	run -1 grep -E 'got hdr line: (PROPFIND|HEAD) ' "$DST_LOG"
 }
 
 @test "pull copy sends the Source header to the destination server" {

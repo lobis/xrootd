@@ -25,8 +25,8 @@ setup_file() {
 		${endpoint} | jq -er .access_token)
 	export TOKEN
 
-	start_server src server http tls https-tpc oauth.cfg
-	start_server dst server http tls https-tpc oauth.cfg
+	start_server src http.cfg tls.cfg https-tpc.cfg oauth.cfg
+	start_server dst http.cfg tls.cfg https-tpc.cfg oauth.cfg
 	echo 'source content' > "$SRC_DATA/file_src"
 }
 

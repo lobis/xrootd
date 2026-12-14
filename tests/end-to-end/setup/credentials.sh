@@ -94,10 +94,12 @@ create() {
 
     rm -rf ca
     # XRootD requires keys which only the owner can read, and a CA directory
-    # which others cannot write
+    # which others cannot write. The owner can still write the directory, thus
+    # rm -rf removes it after a run which did not remove it, for example after
+    # a Ctrl-C of ctest.
     chmod 0400 ./*.key
     find . -maxdepth 1 -type f ! -name '*.key' -exec chmod 0444 {} +
-    chmod 0550 .
+    chmod 0750 .
 }
 
 case "$command" in

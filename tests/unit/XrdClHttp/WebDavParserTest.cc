@@ -26,14 +26,6 @@
 
 namespace {
 
-bool ParseProperties(const char *xml, XrdClHttp::WebDavProperties &properties)
-{
-    TiXmlDocument document;
-    document.Parse(xml);
-    return !document.Error() &&
-        XrdClHttp::ParseWebDavProperties(document.RootElement(), properties);
-}
-
 bool ParseResponseProperties(const char *xml,
                              XrdClHttp::WebDavProperties &properties)
 {
@@ -41,6 +33,13 @@ bool ParseResponseProperties(const char *xml,
     document.Parse(xml);
     return !document.Error() && XrdClHttp::ParseWebDavResponseProperties(
         document.RootElement(), properties);
+}
+
+bool ParseProperties(const char *xml, XrdClHttp::WebDavProperties &properties)
+{
+    const std::string response = std::string("<response><propstat>") +
+        xml + "</propstat></response>";
+    return ParseResponseProperties(response.c_str(), properties);
 }
 
 bool ParseResponseQuota(const char *xml, XrdClHttp::WebDavQuota &quota)
@@ -276,4 +275,15 @@ TEST(WebDavParser, RejectsExplicitEmptyQuotaStatus)
         XrdClHttp::WebDavQuota quota;
         EXPECT_FALSE(ParseResponseQuota(xml.c_str(), quota));
     }
+}
+
+TEST(WebDavParser, RejectsAnHrefInsideProperties)
+{
+    XrdClHttp::WebDavProperties properties;
+    EXPECT_FALSE(ParseResponseProperties(
+        "<d:response xmlns:d=\"DAV:\"><d:href>/dir/file</d:href>"
+        "<d:propstat><d:prop><d:getcontentlength>123</d:getcontentlength>"
+        "<d:href>/dir/other</d:href></d:prop>"
+        "<d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+        "</d:response>", properties));
 }

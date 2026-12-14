@@ -4,6 +4,9 @@ load ../../setup/server.bash
 
 export XRD_PLUGINCONFDIR="$SETUP_DIR/client-plugins"
 export XRD_HTTPCERTFILE="$CREDENTIALS/ca.pem"
+# No client certificate, as the authdb lets in the client of the test CA. The
+# missing file also hides a grid proxy of the user in /tmp from XrdClHttp.
+export X509_USER_PROXY=/dev/null/x509
 
 # The server "auth" demands a token for a read and for a write, over http or
 # https. The server "noauth" demands no token.
@@ -11,8 +14,8 @@ setup_file() {
 	require_plugin libXrdHttpTPC
 	require_plugin libXrdMacaroons
 	openssl rand -base64 -out "$BATS_FILE_TMPDIR/auth.secret" 64
-	start_server auth server http tls https-tpc macaroons authz.cfg secret.cfg
-	start_server noauth server http tls https-tpc roots.cfg
+	start_server auth http.cfg tls.cfg https-tpc.cfg macaroons.cfg authz.cfg secret.cfg
+	start_server noauth http.cfg tls.cfg https-tpc.cfg roots.cfg
 	echo 'source content' > "$AUTH_DATA/file_src"
 	echo 'source content' > "$NOAUTH_DATA/file_src"
 }

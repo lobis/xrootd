@@ -9,8 +9,8 @@
 load ../setup/server.bash
 
 setup_file() {
-    start_server first server
-    start_server second server
+    start_server first
+    start_server second
 
     export REF="$BATS_FILE_TMPDIR/ref.dat"
     make_random_file "$REF" 1000003

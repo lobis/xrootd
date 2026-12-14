@@ -8,17 +8,18 @@ export XRD_PLUGINCONFDIR="$SETUP_DIR/client-plugins"
 
 setup_file() {
 	require_plugin libXrdHttp
-	start_server server server http
-	echo 'example file!' > "$SERVER_DATA/examplefile"
-}
-
-teardown_file() {
-	stop_servers
 }
 
 setup() {
+	start_server http.cfg trace-http.cfg
+	echo 'example file!' > "$SERVER_DATA/examplefile"
+
 	cd "$BATS_TEST_TMPDIR"
 	HOST=$SERVER_HTTP
+}
+
+teardown() {
+	stop_servers
 }
 
 #

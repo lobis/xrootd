@@ -1,1 +1,1 @@
-add_bats_test(diglib.bats)
+add_bats_tests(diglib.bats)

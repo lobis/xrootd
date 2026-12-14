@@ -31,4 +31,4 @@ set_target_properties(XrdOssUrlRedirTestPlugin
         OUTPUT_NAME "libXrdOssUrlRedirTestPlugin"
         SUFFIX ".so")
 
-add_bats_test(plugin.bats)
+add_bats_tests(plugin.bats)

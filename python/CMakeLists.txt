@@ -32,6 +32,15 @@ else()
   set_target_properties(client PROPERTIES INSTALL_RPATH "\$ORIGIN;\$ORIGIN/../../../../\$LIB")
 endif()
 
+# Only the explicit client wheel exports console scripts. Keep the native
+# installation and distribution packaging on the original bindings wheel.
+if(PYXROOTD_COMMANDS)
+  set(client_dir ${CMAKE_CURRENT_BINARY_DIR}/client-wheel)
+  configure_file(setup.py ${client_dir}/setup.py)
+endif()
+
+set(PYXROOTD_COMMANDS "")
+set(PYXROOTD_PAYLOAD_DIR ${CMAKE_CURRENT_BINARY_DIR}/extension)
 configure_file(setup.py setup.py)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/VERSION "${XRootD_VERSION_STRING}")
 
@@ -86,8 +95,8 @@ if(NOT PYXROOTD_STATUS EQUAL 0)
                       "package.\n${PYXROOTD_ERROR}")
 endif()
 
-set(PYXROOTD_WHEEL
-  ${CMAKE_CURRENT_BINARY_DIR}/dist/xrootd-${PYXROOTD_VERSION}-${PYXROOTD_TAG}.whl)
+set(PYXROOTD_WHEEL_NAME xrootd-${PYXROOTD_VERSION}-${PYXROOTD_TAG}.whl)
+set(PYXROOTD_WHEEL ${CMAKE_CURRENT_BINARY_DIR}/dist/${PYXROOTD_WHEEL_NAME})
 set(PYXROOTD_SITEDIR ${CMAKE_CURRENT_BINARY_DIR}/site-packages)
 
 message(STATUS "Python bindings wheel: ${PYXROOTD_WHEEL}")
@@ -105,20 +114,21 @@ set(PYXROOTD_SOURCES
   libs/client/_asyncio.py
   libs/client/_version.py
   libs/client/aio.py
-  libs/client/auth.py
   libs/client/asyncstream.py
+  libs/client/auth.py
   libs/client/copyprocess.py
   libs/client/env.py
   libs/client/file.py
-  libs/client/fsspec.py
   libs/client/filesystem.py
   libs/client/finalize.py
   libs/client/flags.py
+  libs/client/fsspec.py
   libs/client/glob_funcs.py
   libs/client/py.typed
   libs/client/responses.py
   libs/client/storage.py
   libs/client/stream.py
+  libs/client/tape.py
   libs/client/url.py
   libs/client/utils.py
   src/__init__.py)
@@ -139,88 +149,56 @@ else()
   set(PYXROOTD_PIP_OPTIONS)
 endif()
 
-# Stage the native payload built above for setup.py to package, recreating
-# the staging directory every time so that a wheel can never pick up stale
-# files, such as a module left behind by a build with another Python version.
-# Clear the wheel directory as well, so that it holds exactly one wheel,
-# which allows it to be referred to with a wildcard when building packages.
-# The wheel is then unpacked so that the bindings can be imported from the
-# build directory, both by the tests below and for manual testing. Note that
-# this last step also verifies that the wheel has the predicted name.
-
-add_custom_command(
-  OUTPUT ${PYXROOTD_WHEEL} ${PYXROOTD_SITEDIR}/pyxrootd/__init__.py
-  ${PYXROOTD_PAYLOAD_COMMANDS}
-  COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_CURRENT_BINARY_DIR}/dist
-  COMMAND ${PYXROOTD_ENV} ${Python_EXECUTABLE} -m pip wheel --no-deps --no-index
-          ${PYXROOTD_PIP_OPTIONS} --disable-pip-version-check --wheel-dir ${CMAKE_CURRENT_BINARY_DIR}/dist .
-  COMMAND ${Python_EXECUTABLE} -m pip install --no-deps --no-index --upgrade
-          --disable-pip-version-check --target ${PYXROOTD_SITEDIR} ${PYXROOTD_WHEEL}
-  DEPENDS ${PYXROOTD_PAYLOAD_TARGETS} ${PYXROOTD_PAYLOAD_FILES}
-          ${PYXROOTD_SOURCES}
-          ${CMAKE_CURRENT_BINARY_DIR}/setup.py
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  COMMENT "Building Python bindings wheel"
-  VERBATIM)
-
-add_custom_target(PyXRootD ALL DEPENDS ${PYXROOTD_WHEEL})
-
-# None of what pip leaves behind in the build directory is known to CMake.
-
-set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
-  ${CMAKE_CURRENT_BINARY_DIR}/build
-  ${CMAKE_CURRENT_BINARY_DIR}/dist
-  ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/build
-  ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/dist
-  ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/extension
-  ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/xrootd.egg-info
-  ${PYXROOTD_PAYLOAD_DIR}
-  ${CMAKE_CURRENT_BINARY_DIR}/xrootd.egg-info
-  ${PYXROOTD_SITEDIR})
-
-option(INSTALL_PYTHON_BINDINGS "Install Python bindings" TRUE)
-
-set(PYXROOTD_INSTALL_WHEEL ${PYXROOTD_WHEEL})
-
-# Native installations already own their commands and libraries. Package
-# only the extension for pip, so its RECORD cannot claim those commands.
-# Build it even when CMake installation is disabled, for Debian/RPM packaging.
-if(PYXROOTD_COMMANDS)
-  function(configure_native_bindings)
-    set(PYXROOTD_COMMANDS "")
-    set(PYXROOTD_PAYLOAD_DIR ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/extension)
-    configure_file(setup.py native-bindings/setup.py)
-  endfunction()
-  configure_native_bindings()
-
-  set(PYXROOTD_INSTALL_WHEEL
-    ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/dist/xrootd-${PYXROOTD_VERSION}-${PYXROOTD_TAG}.whl)
-
+# Each wheel has its own setup.py and staging area. Run the supplied
+# staging commands before pip and leave exactly one wheel for packagers.
+function(add_python_wheel directory dependencies)
   add_custom_command(
-    OUTPUT ${PYXROOTD_INSTALL_WHEEL}
-    COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/extension
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/extension
-    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:client>
-            ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/extension
-    COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/dist
+    OUTPUT ${directory}/dist/${PYXROOTD_WHEEL_NAME}
+    ${ARGN}
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${directory}/dist
     COMMAND ${PYXROOTD_ENV} ${Python_EXECUTABLE} -m pip wheel --no-deps --no-index
-            ${PYXROOTD_PIP_OPTIONS} --disable-pip-version-check --wheel-dir ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/dist .
-    DEPENDS client $<TARGET_FILE:client> ${PYXROOTD_SOURCES}
-            ${CMAKE_CURRENT_BINARY_DIR}/native-bindings/setup.py
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/native-bindings
-    COMMENT "Building Python bindings wheel for native installation"
+            ${PYXROOTD_PIP_OPTIONS} --disable-pip-version-check --wheel-dir ${directory}/dist .
+    DEPENDS ${dependencies} ${PYXROOTD_SOURCES} ${directory}/setup.py
+    WORKING_DIRECTORY ${directory}
+    COMMENT "Building Python wheel in ${directory}/dist"
     VERBATIM)
 
-  add_custom_target(PyXRootDNativeBindings DEPENDS ${PYXROOTD_INSTALL_WHEEL})
-  add_dependencies(PyXRootD PyXRootDNativeBindings)
+  set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
+    ${directory}/build ${directory}/dist ${directory}/extension ${directory}/xrootd.egg-info)
+endfunction()
+
+add_python_wheel(${CMAKE_CURRENT_BINARY_DIR} client
+  COMMAND ${CMAKE_COMMAND} -E rm -rf ${PYXROOTD_PAYLOAD_DIR}
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${PYXROOTD_PAYLOAD_DIR}
+  COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:client> ${PYXROOTD_PAYLOAD_DIR})
+
+if(TARGET xrdfs AND TARGET xrdcp)
+  add_python_wheel(${client_dir}
+    "${PYXROOTD_PAYLOAD_TARGETS};${PYXROOTD_PAYLOAD_FILES}"
+    ${PYXROOTD_PAYLOAD_COMMANDS})
+  add_custom_target(PyXRootDClientWheel DEPENDS ${client_dir}/dist/${PYXROOTD_WHEEL_NAME})
 endif()
+
+add_custom_command(
+  OUTPUT ${PYXROOTD_SITEDIR}/pyxrootd/__init__.py
+  COMMAND ${CMAKE_COMMAND} -E rm -rf ${PYXROOTD_SITEDIR}
+  COMMAND ${Python_EXECUTABLE} -m pip install --no-deps --no-index
+          --disable-pip-version-check --target ${PYXROOTD_SITEDIR} ${PYXROOTD_WHEEL}
+  DEPENDS ${PYXROOTD_WHEEL}
+  COMMENT "Installing Python wheel for testing"
+  VERBATIM)
+
+set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES ${PYXROOTD_SITEDIR})
+add_custom_target(PyXRootD ALL DEPENDS ${PYXROOTD_SITEDIR}/pyxrootd/__init__.py)
+
+option(INSTALL_PYTHON_BINDINGS "Install Python bindings" TRUE)
 
 if(INSTALL_PYTHON_BINDINGS)
   set(PIP_OPTIONS "" CACHE STRING "Install options for pip")
 
   install(CODE "
-    if(NOT EXISTS \"${PYXROOTD_INSTALL_WHEEL}\")
-      message(FATAL_ERROR \"Python bindings wheel not found: ${PYXROOTD_INSTALL_WHEEL}\n\"
+    if(NOT EXISTS \"${PYXROOTD_WHEEL}\")
+      message(FATAL_ERROR \"Python bindings wheel not found: ${PYXROOTD_WHEEL}\n\"
                           \"Please build the project before installing it.\")
     endif()
 
@@ -230,13 +208,12 @@ if(INSTALL_PYTHON_BINDINGS)
 
     execute_process(COMMAND ${Python_EXECUTABLE} -m pip install ${PIP_OPTIONS}
       --no-deps --ignore-installed
-      --prefix \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\" ${PYXROOTD_INSTALL_WHEEL}
+      --prefix \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\" ${PYXROOTD_WHEEL}
       RESULT_VARIABLE INSTALL_STATUS COMMAND_ECHO STDOUT)
     if(NOT INSTALL_STATUS EQUAL 0)
       message(FATAL_ERROR \"Failed to install Python bindings\")
     endif()
   ")
-
 endif()
 
 if(NOT BUILD_TESTS OR NOT ENABLE_SERVER_TESTS)
@@ -279,8 +256,9 @@ list(APPEND ENVIRON "XROOTD=$<TARGET_FILE:xrootd>")
 list(APPEND ENVIRON "XRDFS=$<TARGET_FILE:xrdfs>")
 list(APPEND ENVIRON "PYTHONDONTWRITEBYTECODE=1")
 
-set(PYXROOTD_TESTS auth copy copyprocess_arguments file file_readlines filesystem filesystem_helpers glob storage storage_http stream threads
-                  read_ranges url version_policy xattr_helpers)
+set(PYXROOTD_TESTS auth copy copyprocess_arguments exit file file_readlines
+                  filesystem filesystem_helpers glob read_ranges storage
+                  storage_http stream threads url version_policy xattr_helpers)
 
 if(Python_VERSION VERSION_GREATER_EQUAL 3.11)
   list(APPEND PYXROOTD_TESTS aio aio_helpers asyncstream)
@@ -295,12 +273,14 @@ execute_process(COMMAND ${Python_EXECUTABLE} -c "import fsspec"
 if(Python_VERSION VERSION_GREATER_EQUAL 3.11 AND PYXROOTD_FSSPEC_STATUS EQUAL 0)
   list(APPEND PYXROOTD_TESTS fsspec fsspec_contracts)
 else()
-  message(STATUS "fsspec tests require Python >= 3.11 and fsspec; skipping PyXRootD::fsspec")
+  message(STATUS "fsspec tests require Python >= 3.11 and fsspec; skipping python.fsspec")
 endif()
 
+# CMake gives the launcher (CMAKE_TEST_LAUNCHER) only to the tests of the
+# programs of the project, thus add it to the command of the interpreter.
 foreach(test IN LISTS PYXROOTD_TESTS)
-  add_test(NAME PyXRootD::${test}
-    COMMAND ${Python_EXECUTABLE} -m pytest -p no:cacheprovider
+  add_test(NAME python.${test}
+    COMMAND ${CMAKE_TEST_LAUNCHER} ${Python_EXECUTABLE} -m pytest -p no:cacheprovider
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${test}.py)
-  set_tests_properties(PyXRootD::${test} PROPERTIES ENVIRONMENT "${ENVIRON}")
+  set_tests_properties(python.${test} PROPERTIES ENVIRONMENT "${ENVIRON}")
 endforeach()

@@ -52,8 +52,8 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
-#include <sstream>
 #include <unistd.h>
+#include <sstream>
 
 #ifdef HAVE_READLINE
 #include <readline/history.h>
@@ -616,17 +616,24 @@ XRootDStatus DoLS( FileSystem                      *fs,
         log->Error( AppMsg, "Unsupported --color value: %s.", optarg );
         return XRootDStatus( stError, errInvalidArgs );
       default:
+        if( std::find( args.begin(), args.end(), "--json" ) != args.end() )
+          return FSMetadata::Print( XRootDStatus( stError, errInvalidArgs ) );
         log->Error( AppMsg, "Invalid ls option or missing option argument." );
         return XRootDStatus( stError, errInvalidArgs );
     }
   }
   if( !parser.operands.empty() ) path = parser.operands.back();
 
-  if( json && showUrls )
-  {
-    log->Error( AppMsg, "Invalid listing options." );
-    return XRootDStatus( stError, errInvalidArgs );
-  }
+  // ZIP member stat records are derived from the archive's metadata.
+  if( json && ( showUrls || ( flags & DirListFlags::Zip ) ) )
+    return FSMetadata::Print( XRootDStatus( stError, errInvalidArgs, 0,
+      "--json cannot be combined with -u or -Z." ) );
+  if( json && ( parser.operands.size() != 1 || path.empty() ) )
+    return FSMetadata::Print( XRootDStatus( stError, errInvalidArgs, 0,
+      "ls --json requires exactly one path and valid listing options." ) );
+
+  int local = 0;
+  if( json ) env->GetInt( "LocalFile", local );
 
   if( showUrls )
     // we don't merge the duplicate entries
@@ -662,8 +669,7 @@ XRootDStatus DoLS( FileSystem                      *fs,
        !( flags & DirListFlags::Zip )) )
   {
     if( json )
-      return FSMetadata::Print( st, nlohmann::json::array(
-        { FSMetadata::Entry( FSMetadata::PathOnly( newPath ), *info ) } ) );
+      return FSMetadata::PrintEntry( st, FSMetadata::PathOnly( newPath, local ), *info );
 
     if( stats )
       PrintDirListStatInfo( info, false, 0, 0, 0, human, base );
@@ -696,14 +702,15 @@ XRootDStatus DoLS( FileSystem                      *fs,
   {
     std::unique_ptr<DirectoryList> ownedList( list );
     nlohmann::json entries = nlohmann::json::array();
-    std::string parent = FSMetadata::PathOnly( list->GetParentName() );
+    std::string parent = list->GetParentName();
     if( parent.empty() || parent.back() != '/' ) parent += '/';
     for( auto it = list->Begin(); it != list->End(); ++it )
     {
-      const auto *entry = (*it)->GetStatInfo();
-      if( entry )
-        entries.push_back( FSMetadata::Entry( parent + (*it)->GetName(), *entry ) );
-      else
+      const auto &name = (*it)->GetName();
+      const auto *entryInfo = (*it)->GetStatInfo();
+      // A literal '?' in a remote name would be parsed as the query delimiter.
+      if( !entryInfo || ( !local && name.find( '?' ) != std::string::npos ) ||
+          !FSMetadata::AppendEntry( entries, parent + name, *entryInfo ) )
         st.code = suPartial;
     }
     return FSMetadata::Print( st, std::move( entries ) );
@@ -720,6 +727,7 @@ XRootDStatus DoLS( FileSystem                      *fs,
   for( it = list->Begin(); it != list->End() && stats; ++it )
   {
     StatInfo *info = (*it)->GetStatInfo();
+    if( !info ) continue;
 
     std::string size = getSizeStr(info->GetSize(),human,base);
     uint32_t sizeWidthComp;
@@ -827,19 +835,20 @@ XRootDStatus DoMkDir( FileSystem                      *fs,
   //----------------------------------------------------------------------------
   // Run the queries
   //----------------------------------------------------------------------------
+  XRootDStatus firstFailure;
   for( const std::string &newPath : newPaths )
   {
     XRootDStatus st = fs->MkDir( newPath, flags, mode );
     if( !st.IsOK() )
     {
-      log->Error( AppMsg, "Unable create directory %s: %s",
+      log->Error( AppMsg, "Unable to create directory %s: %s",
                           newPath.c_str(),
                           st.ToStr().c_str() );
-      return st;
+      if( firstFailure.IsOK() ) firstFailure = st;
     }
   }
 
-  return XRootDStatus();
+  return firstFailure;
 }
 
 //------------------------------------------------------------------------------
@@ -1320,6 +1329,7 @@ XRootDStatus DoStat( FileSystem                      *fs,
 
   std::vector<std::string> paths;
   std::string query;
+  bool hasQuery = false;
   bool json = false;
 
   for( uint32_t i = 1; i < args.size(); ++i )
@@ -1328,6 +1338,7 @@ XRootDStatus DoStat( FileSystem                      *fs,
     {
       if( i < args.size()-1 )
       {
+        hasQuery = true;
         query = args[i+1];
         ++i;
       }
@@ -1343,45 +1354,58 @@ XRootDStatus DoStat( FileSystem                      *fs,
       paths.emplace_back( args[i] );
   }
 
-  if( json && ( paths.empty() || !query.empty() ) )
+  if( json && ( paths.empty() || hasQuery ) )
     return XRootDStatus( stError, errInvalidArgs );
 
-  std::vector<XrdCl::Pipeline> stats;
-  std::vector<std::tuple<std::future<StatInfo>, std::string>> results;
-  for( auto &path : paths )
+  struct StatResult
   {
-    std::string fullPath;
-    XRootDStatus pathSt = BuildPath( fullPath, env, path, "Stating" );
-    if( !pathSt.IsOK() )
-      return json ? FSMetadata::Print( pathSt ) : pathSt;
-    std::future<XrdCl::StatInfo> ftr;
-    stats.emplace_back( XrdCl::Stat( fs, fullPath ) >> ftr );
-    results.emplace_back( std::move( ftr ), std::move( fullPath ) );
+    std::string path;
+    XRootDStatus validation;
+    std::future<StatInfo> info;
+  };
+  std::vector<XrdCl::Pipeline> stats;
+  std::vector<StatResult> results;
+  results.reserve( paths.size() );
+  for( const auto &path : paths )
+  {
+    auto &result = results.emplace_back();
+    result.validation = BuildPath( result.path, env, path, "Stating" );
+    if( !result.validation.IsOK() )
+    {
+      if( !json ) return result.validation;
+      continue;
+    }
+    stats.emplace_back( XrdCl::Stat( fs, result.path ) >> result.info );
   }
 
   //----------------------------------------------------------------------------
   // Run the query
   //----------------------------------------------------------------------------
-  XrdCl::Async( XrdCl::Parallel( stats ) );
+  if( !stats.empty() ) XrdCl::Async( XrdCl::Parallel( stats ) );
 
   //----------------------------------------------------------------------------
   // Print the result
   //----------------------------------------------------------------------------
   XrdCl::XRootDStatus st;
-  for( auto &tpl : results )
+  int local = 0;
+  if( json ) env->GetInt( "LocalFile", local );
+  for( auto &result : results )
   {
-    auto &ftr      = std::get<0>( tpl );
-    auto &fullPath = std::get<1>( tpl );
+    if( !result.validation.IsOK() )
+    {
+      st = FSMetadata::Print( result.validation );
+      continue;
+    }
+    const auto &fullPath = result.path;
     if( !json ) std::cout << std::endl;
     try
     {
-      XrdCl::StatInfo info( ftr.get() );
+      XrdCl::StatInfo info( result.info.get() );
       if( json )
       {
-        XRootDStatus result = FSMetadata::Print( XRootDStatus(),
-          nlohmann::json::array( { FSMetadata::Entry(
-            FSMetadata::PathOnly( fullPath ), info ) } ) );
-        if( !result.IsOK() ) st = result;
+        XRootDStatus printed = FSMetadata::PrintEntry( XRootDStatus(),
+          FSMetadata::PathOnly( fullPath, local ), info );
+        if( !printed.IsOK() ) st = printed;
         continue;
       }
       std::string flags;
@@ -1914,12 +1938,6 @@ XRootDStatus DoCat( FileSystem                      *fs,
     return XRootDStatus( stError, errInvalidArgs );
   }
 
-  if( remotes.empty() )
-  {
-    log->Error( AppMsg, "Missing remote file." );
-    return XRootDStatus( stError, errInvalidArgs );
-  }
-
   // a file URL needs an absolute path, else the path becomes its host
   if( !local.empty() && local[0] != '/' )
   {
@@ -1933,6 +1951,13 @@ XRootDStatus DoCat( FileSystem                      *fs,
     }
     local = std::string( cwd.get() ) + "/" + local;
   }
+
+  if( remotes.empty() )
+  {
+    log->Error( AppMsg, "Missing remote file." );
+    return XRootDStatus( stError, errInvalidArgs );
+  }
+
   std::vector<URL> remoteUrls;
   remoteUrls.reserve( remotes.size() );
   for( auto &remote : remotes )
@@ -2589,7 +2614,8 @@ XRootDStatus PrintHelp( FileSystem *, Env *,
   printf( "     Modify permissions using symbolic or octal modes.\n\n"       );
 
   printf( "   ls [-l] [-u] [-R] [-D] [-Z] [-C] [-h|-H] [-d] [-a] [-1]\n"   );
-  printf( "      [--color=never] [--json] [--] [dirname]\n"                          );
+  printf( "      [--color=never] [--] [dirname]\n"                          );
+  printf( "   ls --json [-l] [-R] [-D] [-C] <path>\n"                          );
   printf( "     Get directory listing.\n"                                     );
   printf( "     -l|--long stat every entry and print long listing\n"          );
   printf( "     -u print paths as URLs\n"                                     );
@@ -2602,8 +2628,8 @@ XRootDStatus PrintHelp( FileSystem *, Env *,
   printf( "     -a|--all include entries whose names begin with a dot\n"      );
   printf( "     -1 print one entry per line\n"                                );
   printf( "     --color=never disable colored output\n"                       );
-  printf( "     --json metadata schema 1 (cannot be combined with -u)\n"   );
   printf( "     -- stop option parsing, allowing a dash-prefixed path\n\n"    );
+  printf( "     --json metadata schema 1 (cannot be combined with -u or -Z)\n\n" );
 
   printf( "   locate [-n] [-r] [-d] [-m] [-i] [-p] <path>\n"                  );
   printf( "     Get the locations of the path.\n"                             );
@@ -2734,6 +2760,7 @@ FSExecutor *CreateExecutor( const URL &url )
 {
   Env *env = new Env();
   env->PutString( "CWD", "/" );
+  env->PutInt( "LocalFile", url.IsLocalFile() );
   FSExecutor *executor = new FSExecutor( url, env );
   executor->AddCommand( "cache",       DoCache      );
   executor->AddCommand( "cd",          DoCD         );

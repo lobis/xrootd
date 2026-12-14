@@ -1,1 +1,1 @@
-add_bats_test(example.bats)
+add_bats_tests(example.bats)

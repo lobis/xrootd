@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Data integrity of uploads and downloads. The tests share one server, with
+# Data integrity of uploads and downloads. Each test has its own server, with
 # the file /ref.dat on it.
 
 load ../setup/server.bash
@@ -9,19 +9,20 @@ load ../setup/server.bash
 readonly SIZE=$(( 5 * 8 * 1024 * 1024 + 7 ))
 
 setup_file() {
-    start_server server server
-
     export REF="$BATS_FILE_TMPDIR/ref.dat"
     make_random_file "$REF" "$SIZE"
-    xrdcp "$REF" "$SERVER_URL//ref.dat"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server checksum.cfg
+
+    xrdcp "$REF" "$SERVER_URL//ref.dat"
+
     cd "$BATS_TEST_TMPDIR"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "upload of a file succeeds" {
@@ -39,13 +40,31 @@ setup() {
 }
 
 @test "download keeps the adler32 checksum" {
+    local copy ref
     xrdcp "$SERVER_URL//ref.dat" copy.dat
-    assert_equal "$(checksum adler32 copy.dat)" "$(checksum adler32 "$REF")"
+    copy=$(checksum adler32 copy.dat)
+    ref=$(checksum adler32 "$REF")
+    assert_equal "$copy" "$ref"
 }
 
 @test "download keeps the crc32c checksum" {
+    local copy ref
     xrdcp "$SERVER_URL//ref.dat" copy.dat
-    assert_equal "$(checksum crc32c copy.dat)" "$(checksum crc32c "$REF")"
+    copy=$(checksum crc32c copy.dat)
+    ref=$(checksum crc32c "$REF")
+    assert_equal "$copy" "$ref"
+}
+
+@test "download with --cksum adler32 matches the checksum of the server" {
+    # the server stores checksums in extended attributes
+    require_xattr "$SERVER_DATA"
+    run -0 xrdcp --cksum adler32 "$SERVER_URL//ref.dat" copy.dat
+}
+
+@test "upload with --cksum crc32c matches the checksum of the server" {
+    # the server stores checksums in extended attributes
+    require_xattr "$SERVER_DATA"
+    run -0 xrdcp --cksum crc32c "$REF" "$SERVER_URL//t${BATS_TEST_NUMBER}.dat"
 }
 
 @test "a small file with a partial last page is unchanged by a round trip" {

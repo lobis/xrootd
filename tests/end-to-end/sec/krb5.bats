@@ -12,7 +12,7 @@ setup_file() {
     [[ "$OSTYPE" != darwin* ]] || skip "the system Kerberos of macOS has no KDC"
     start_kdc
     kinit xrootd@XROOTD.ORG <<< xrootd > /dev/null
-    start_server server server krb5
+    start_server krb5.cfg
 }
 
 teardown_file() {
@@ -28,6 +28,14 @@ setup() {
 @test "kinit gets a ticket for the client" {
     run -0 klist
     assert_output --partial "xrootd@XROOTD.ORG"
+}
+
+# Before the check of the size of the first message, the server accepted such
+# credentials as a login with the identity of the host.
+@test "credentials of only the name of the protocol fail the authentication" {
+    require_commands python3
+    run -0 python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" auth krb5
+    assert_output --partial 'error 3030'
 }
 
 @test "the client authenticates with krb5" {

@@ -2,18 +2,16 @@
 
 load ../setup/server.bash
 
-setup_file() {
-    start_server server server mirage.cfg
-}
-
-teardown_file() {
-    stop_servers
-}
-
 # Each test has its own file, with the content "seed"
 setup() {
+    start_server mirage.cfg
+
     FILE="/t${BATS_TEST_NUMBER}"
     run -0 bats_pipe printf 'seed' \| xrdcp - "$SERVER_URL/$FILE"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "uploaded file reports the uploaded size" {
@@ -34,7 +32,7 @@ setup() {
 
     # Empty pattern content is arbitrary memory by design (see
     # src/XrdOssMirage/README.md), so only the size can be checked.
-    run bats_pipe -0 xrdcp -f "$SERVER_URL/$FILE" - \| wc -c
+    run -0 bats_pipe xrdcp -f "$SERVER_URL/$FILE" - \| wc -c
     assert_output --regexp '^ *1000 *$'
 }
 

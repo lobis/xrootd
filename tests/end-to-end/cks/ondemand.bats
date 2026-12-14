@@ -2,11 +2,11 @@
 
 load ../setup/server.bash
 
-setup_file() {
-    start_server server server ondemand.cfg
+setup() {
+    start_server ondemand.cfg
 }
 
-teardown_file() {
+teardown() {
     stop_servers
 }
 

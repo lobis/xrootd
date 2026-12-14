@@ -559,17 +559,6 @@ namespace XrdCl
         st = XRootDStatus( stError, errInvalidArgs, 0, "no source specified" );
       if( st.IsOK() && target.GetProtocol() != "stdio" &&
           target.GetPath().empty() )
-      {
-        // root://host/ has no path left after parsing. It is the top of the
-        // server, so put the path back as /.
-        log->Debug( UtilityMsg, "CopyProcess (job #%zu): empty target path is the root.",
-                    i + 1 );
-        target.SetPath( "/" );
-        props.Set( "target", target.GetURL() );
-        res->Set( "target", target.GetURL() );
-      }
-      if( st.IsOK() && target.GetProtocol() != "stdio" &&
-          target.GetPath().empty() )
         st = XRootDStatus( stError, errInvalidArgs, 0, "no target specified" );
 
       if( !st.IsOK() )

@@ -40,6 +40,7 @@ def get_version():
         from datetime import date
         version = '5.9-rc' + date.today().strftime("%Y%m%d")
 
+    tag = version
     if version.startswith('v'):
         version = version[1:]
 
@@ -50,7 +51,7 @@ def get_version():
     version = version.replace('-', '.post', 1)
     version = version.replace('-', '.')
 
-    return version
+    return version, tag
 
 
 class CMakeExtension(Extension):
@@ -78,8 +79,6 @@ class CMakeBuild(build_ext):
                 '-DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE',
                 '-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY={}/{}'.format(
                     self.build_temp, ext.name),
-                '-DPYXROOTD_PAYLOAD_DIR={}'.format(
-                    os.path.abspath(os.path.join(self.build_temp, 'payload'))),
                 '-DENABLE_PYTHON=1', '-DENABLE_XRDCL=1',
                 '-DXRDCL_ONLY=1', '-DPYPI_BUILD=1', '-DENABLE_READLINE=0'
             ]
@@ -97,12 +96,7 @@ class CMakeBuild(build_ext):
             check_call([cmake, ext.src, '-B', self.build_temp] + cmake_args)
             check_call([cmake, '--build', self.build_temp,
                         '--target', 'PyXRootDClientPayload'])
-            # Honor a payload path supplied through CMAKE_ARGS.
-            cache_path = os.path.join(self.build_temp, 'CMakeCache.txt')
-            with open(cache_path) as cache:
-                payload = next(line.split('=', 1)[1].rstrip('\n')
-                               for line in cache
-                               if line.startswith('PYXROOTD_PAYLOAD_DIR:'))
+            payload = os.path.join(self.build_temp, 'python', 'extension')
             destdir = os.path.join(extdir, ext.name)
             if os.path.isdir(destdir):
                 shutil.rmtree(destdir)
@@ -116,7 +110,7 @@ client_commands = ['xrdfs', 'xrdcp', 'xrdcopy']
 if os.path.isfile('src/XrdApps/XrdToken.cc'):
     client_commands.append('xrdtoken')
 
-version = get_version()
+version, tag = get_version()
 
 setup(name='xrootd',
       version=version,
@@ -124,8 +118,8 @@ setup(name='xrootd',
       author='XRootD Developers',
       author_email='xrootd-dev@slac.stanford.edu',
       url='https://xrootd.org',
-      download_url=('https://github.com/xrootd/xrootd/archive/v%s.tar.gz'
-                    % version),
+      download_url=('https://github.com/xrootd/xrootd/archive/%s.tar.gz'
+                    % tag),
       keywords=['XRootD', 'network filesystem'],
       license='LGPL-3.0-or-later',
       long_description=open('README.md').read(),

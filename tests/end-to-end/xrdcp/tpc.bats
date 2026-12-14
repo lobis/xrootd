@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# Third-party copy over root:// between two paths of one server. The tests
-# share the server, with the file /ref.dat on it.
+# Third-party copy over root:// between two paths of one server. Each test has
+# its own server, with the file /ref.dat on it.
 
 load ../setup/server.bash
 
@@ -9,19 +9,20 @@ load ../setup/server.bash
 GONE_URL="root://localhost:$NO_SERVER_PORT"
 
 setup_file() {
-    start_server server server tpc
-
     export REF="$BATS_FILE_TMPDIR/ref.dat"
     make_random_file "$REF" 1000003
-    cp "$REF" "$SERVER_DATA/ref.dat"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server tpc.cfg checksum.cfg
+
+    cp "$REF" "$SERVER_DATA/ref.dat"
+
     TARGET="/t${BATS_TEST_NUMBER}.dat"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "-T only copies the file" {

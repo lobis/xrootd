@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 
-# The HTML listing of a directory, which a GET of a directory returns. The
-# tests share one server.
+# The HTML listing of a directory, which a GET of a directory returns. Each
+# test has its own server.
 
 load ../setup/server.bash
 
 setup_file() {
     require_plugin libXrdHttp
     require_commands curl
-    start_server server server http server.cfg
+}
+
+setup() {
+    start_server http.cfg http-server.cfg
     mkdir -p "$SERVER_DATA/dir/sub"
     echo content > "$SERVER_DATA/dir/sub/file"
 }
 
-teardown_file() {
+teardown() {
     stop_servers
 }
 

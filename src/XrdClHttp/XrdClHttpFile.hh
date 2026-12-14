@@ -44,8 +44,7 @@ class File final : public XrdCl::FilePlugIn {
 public:
     File(std::shared_ptr<XrdClHttp::HandlerQueue> queue, XrdCl::Log *log) :
         m_queue(queue),
-        m_logger(log),
-        m_default_put_handler(new PutDefaultHandler(*this))
+        m_logger(log)
     {}
 
     virtual ~File() noexcept;
@@ -249,7 +248,7 @@ private:
     // The callback handler for the in-progress put operation.
     // This handler wraps the user-provided handler to ensure
     // that multiple writes are serialized.
-    std::atomic<PutResponseHandler *>m_put_handler{nullptr};
+    std::shared_ptr<PutResponseHandler> m_put_handler;
 
     // Ultimate length of the in-progress PUT operation
     off_t m_asize{-1};
@@ -258,16 +257,16 @@ private:
     // write requests
     class PutDefaultHandler : public XrdCl::ResponseHandler {
     public:
-        PutDefaultHandler(File &file) : m_file(file) {}
+        explicit PutDefaultHandler(const std::shared_ptr<PutResponseHandler> &handler)
+            : m_handler(handler) {}
 
         virtual void HandleResponse(XrdCl::XRootDStatus *status, XrdCl::AnyObject *response);
 
     private:
-        File &m_file;
+        // The worker can report a timeout between writes after the file
+        // has been released. Avoid both a dangling File and an ownership cycle.
+        std::weak_ptr<PutResponseHandler> m_handler;
     };
-
-    // The default object for all put failures
-    std::shared_ptr<PutDefaultHandler> m_default_put_handler;
 
     // An in-progress GET operation
     //

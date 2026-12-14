@@ -4,6 +4,8 @@ load ../../setup/server.bash
 
 export XRD_PLUGINCONFDIR="$SETUP_DIR/client-plugins"
 export XRD_HTTPCERTFILE="$CREDENTIALS/ca.pem"
+# the client certificate of the test CA, never a grid proxy of the user
+export XRD_HTTPCLIENTCERTFILE="$CREDENTIALS/client.crt" XRD_HTTPCLIENTKEYFILE="$CREDENTIALS/client.key"
 
 readonly SCOPE="storage.create:/ storage.read:/ storage.modify:/ storage.stage:/ storage.poll:/ storage.write:/ read:/ create:/ modify:/"
 
@@ -11,8 +13,8 @@ setup_file() {
 	require_plugin libXrdHttpTPC
 	require_plugin libXrdAccSciTokens
 	start_issuer
-	start_server src server http tls https-tpc scitokens
-	start_server dst server http tls https-tpc scitokens
+	start_server src http.cfg tls.cfg https-tpc.cfg scitokens.cfg
+	start_server dst http.cfg tls.cfg https-tpc.cfg scitokens.cfg
 	echo 'source content' > "$SRC_DATA/file_src"
 }
 

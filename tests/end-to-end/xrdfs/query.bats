@@ -5,7 +5,7 @@
 load ../setup/server.bash
 
 setup_file() {
-    start_server server server
+    start_server checksum.cfg
 }
 
 teardown_file() {

@@ -7,21 +7,22 @@ load ../../setup/server.bash
 
 setup_file() {
 	require_plugin libXrdHttp
-	start_server server server http
-}
-
-teardown_file() {
-	stop_servers
 }
 
 # Each test has its own file, which exists with the content 'original'
 setup() {
+	start_server http.cfg
+
 	cd "$BATS_TEST_TMPDIR"
 	HOST=$SERVER_HTTP
 	FILE="file$BATS_TEST_NUMBER"
 
 	echo 'original' > "$SERVER_DATA/$FILE"
 	echo 'replacement' > replacement
+}
+
+teardown() {
+	stop_servers
 }
 
 @test "PUT without an Overwrite header replaces an existing file" {

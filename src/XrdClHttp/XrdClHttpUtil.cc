@@ -451,9 +451,7 @@ bool HeaderParser::Parse(const std::string &header_line)
         std::string_view val(header_value);
         while (!val.empty()) {
             auto found = val.find(',');
-            std::string method(val.substr(0, found));
-            XrdCl::Utils::Trim(method);
-            if (method == "PROPFIND") {
+            if (trim_view(val.substr(0, found)) == "PROPFIND") {
                 auto new_verbs = static_cast<unsigned>(m_allow_verbs) | static_cast<unsigned>(VerbsCache::HttpVerb::kPROPFIND);
                 m_allow_verbs = static_cast<VerbsCache::HttpVerb>(new_verbs);
             }
@@ -505,6 +503,7 @@ bool HeaderParser::Parse(const std::string &header_line)
         m_unsatisfied_range_length.reset();
         auto incl_range = range_resp.substr(0, found);
         if (incl_range == "*") {
+            if (m_status_code != 416) return false;
             auto complete_length = range_resp.substr(found + 1);
             uint64_t length;
             auto result = std::from_chars(complete_length.data(),

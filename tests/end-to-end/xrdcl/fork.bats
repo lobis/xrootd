@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # A client which forks: with XRD_RUNFORKHANDLER=1, a child process can use a
-# File object which its parent opened. The tests share one server, with the
+# File object which its parent opened. Each test has its own server, with the
 # file /ref.dat on it.
 
 load ../setup/server.bash
@@ -12,16 +12,18 @@ load ../setup/server.bash
 BATS_TEST_TIMEOUT=60
 
 setup_file() {
-    start_server server server
-    make_random_file "$SERVER_DATA/ref.dat" 3000001
-}
-
-teardown_file() {
-    stop_servers
+    require_fork_handler
 }
 
 setup() {
+    start_server
+    make_random_file "$SERVER_DATA/ref.dat" 3000001
+
     export XRD_RUNFORKHANDLER=1
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "children read a file which their parent opened" {

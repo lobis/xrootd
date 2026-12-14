@@ -82,7 +82,9 @@ nine-character symbolic mode, such as \fIrwxr-x--x\fR, or an octal mode no
 greater than \fI0777\fR. The mode-first form accepts an octal mode.
 
 .RE
-\fBls\fR \fI[-l]\fR \fI[-u]\fR \fI[-R]\fR \fI[-D]\fR \fI[-Z]\fR \fI[-C]\fR \fI[-h|-H]\fR \fI[-d]\fR \fI[-a]\fR \fI[-1]\fR \fI[--color=never]\fR \fI[--json]\fR \fI[--]\fR \fI[dirname]\fR
+\fBls\fR \fI[-l]\fR \fI[-u]\fR \fI[-R]\fR \fI[-D]\fR \fI[-Z]\fR \fI[-C]\fR \fI[-h|-H]\fR \fI[-d]\fR \fI[-a]\fR \fI[-1]\fR \fI[--color=never]\fR \fI[--]\fR \fI[dirname]\fR
+.br
+\fBls --json\fR \fI[-l]\fR \fI[-R]\fR \fI[-D]\fR \fI[-C]\fR \fI<path>\fR
 .RS 3
 Get directory listing.
 .br
@@ -98,8 +100,6 @@ Get directory listing.
 .br
 \fI-C\fR checksum every entry
 .br
-\fI--json\fR print metadata in JSON format. Cannot be combined with \fI-u\fR.
-.br
 \fI-h\fR, \fI-H\fR, \fI--human-readable\fR print human-readable sizes
 .br
 \fI-d\fR, \fI--directory\fR list the directory entry instead of its contents
@@ -111,6 +111,9 @@ Get directory listing.
 \fI--color never\fR, \fI--color=never\fR disable colored output
 .br
 \fI--\fR stop option parsing, allowing a path beginning with a dash
+.br
+\fI--json\fR print metadata in JSON format for one path. Cannot be combined
+with \fI-u\fR or \fI-Z\fR.
 
 .RE
 \fBlocate\fR \fI[-n]\fR \fI[-r]\fR \fI[-d]\fR \fI[-m]\fR \fI[-i]\fR \fI[-p]\fR \fI<path>\fR
@@ -338,16 +341,21 @@ The explicit codes operate on native XRootD file attributes:
 With \fB--json\fR, \fBstat\fR writes one JSON object per path in input
 order, and \fBls\fR writes one object per listing.
 Each object has integer \fBversion\fR (currently 1), an \fBentries\fR
-array in server order, and a \fBstatus\fR object with boolean
-\fBok\fR and \fBpartial\fR fields and numeric XrdCl \fBcode\fR and
+array in the order returned by XrdCl after any merge, and a \fBstatus\fR
+object with boolean \fBok\fR and \fBpartial\fR fields and numeric XrdCl \fBcode\fR and
 \fBnumber\fR fields. A failed operation has an empty entries array.
-A successfully retrieved partial listing has \fBpartial\fR set.
+A successfully retrieved partial listing has \fBpartial\fR set. A listing omits
+paths that cannot be represented in UTF-8 or contain a literal question mark
+in a remote name and marks the result partial.
 .PP
-Entries include the path without URL parameters, type, size, epoch
-timestamps in seconds, raw XRootD flags and their names, and POSIX mode,
+Entries include the path, type, size, signed epoch timestamps in seconds,
+raw XRootD flags and their names, and POSIX mode,
 permissions, owner, and group when the server supplies them. POSIX modes
-are octal strings. Consumers can derive effective access from the flags.
+are octal strings. Consumers can derive effective access from the flags when
+the backend supplies them. On backends without effective access flags, such as
+the local filesystem, unset access bits indicate unknown access.
 Missing optional fields are null.
+Remote paths omit URL parameters. Local paths retain literal question marks.
 
 .SH RETURN CODES
 .RE

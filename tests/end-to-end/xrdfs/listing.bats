@@ -1,25 +1,23 @@
 #!/usr/bin/env bash
 
-# Listings of large and empty directories, and moves of directories. The tests
-# share one server, with 1000 empty files in /bigdir on it.
+# Listings of large and empty directories, and moves of directories. Each test
+# has its own server, with 1000 empty files in /bigdir on it.
 
 load ../setup/server.bash
 
-setup_file() {
-    start_server server server
+setup() {
+    start_server
 
     mkdir "$SERVER_DATA/bigdir"
     for i in $(seq 1000); do
         : > "$SERVER_DATA/bigdir/file$i"
     done
-}
 
-teardown_file() {
-    stop_servers
-}
-
-setup() {
     DIR="/d${BATS_TEST_NUMBER}"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "ls of a directory with 1000 files shows 1000 entries" {

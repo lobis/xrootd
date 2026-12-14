@@ -4,12 +4,14 @@ load ../../setup/server.bash
 
 export XRD_PLUGINCONFDIR="$SETUP_DIR/client-plugins"
 export XRD_HTTPCERTFILE="$CREDENTIALS/ca.pem"
+# the client certificate of the test CA, never a grid proxy of the user
+export XRD_HTTPCLIENTCERTFILE="$CREDENTIALS/client.crt" XRD_HTTPCLIENTKEYFILE="$CREDENTIALS/client.key"
 export X509_CERT_FILE="$CREDENTIALS/ca.pem"
 
 setup_file() {
 	require_plugin libXrdHttpTPC
-	start_server src server http tls https-tpc tpc roots.cfg
-	start_server dst server http tls https-tpc tpc roots.cfg
+	start_server src http.cfg tls.cfg https-tpc.cfg tpc.cfg roots.cfg
+	start_server dst http.cfg tls.cfg https-tpc.cfg tpc.cfg roots.cfg
 	echo 'source content' > "$SRC_DATA/file_src"
 }
 

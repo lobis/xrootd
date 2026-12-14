@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
 
 # XrdHttp on a port of its own, next to the root protocol on the port of the
-# server. The tests share one server.
+# server. Each test has its own server.
 
 load ../setup/server.bash
 
 setup_file() {
     require_plugin libXrdHttp
     require_commands curl python3
+}
+
+# A new port for each test, as another file can take the port of the last
+# test after its server stops
+setup() {
     HTTP_PORT=$(free_port)
     export HTTP_PORT
-    start_server server server port.cfg
+    start_server port.cfg
     echo content > "$SERVER_DATA/file"
 }
 
-teardown_file() {
+teardown() {
     stop_servers
 }
 
@@ -24,7 +29,7 @@ teardown_file() {
 }
 
 @test "the server reports the port of the root protocol at startup" {
-    assert_not_equal "$SERVER_PORT" "$HTTP_PORT"
+    run -0 grep -F ":$SERVER_PORT initialization completed" "$SERVER_LOG"
 }
 
 @test "the root protocol stays on the port of the server" {

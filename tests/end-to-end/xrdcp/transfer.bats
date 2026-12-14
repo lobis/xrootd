@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Rate limits, timeouts, retries, sources and persist-on-successful-close of
-# xrdcp. The tests share one server, with the files /ref.dat and
+# xrdcp. Each test has its own server, with the files /ref.dat and
 # /fail_read.txt on it. The fault injection of libXrdOssTests fails every
 # read of fail_read.txt after offset 0.
 
@@ -12,21 +12,22 @@ readonly SIZE=$(( 4 * 1024 * 1024 ))
 readonly CHUNK=$(( 256 * 1024 ))
 
 setup_file() {
-    start_server server server
-
     export REF="$BATS_FILE_TMPDIR/ref.dat"
     make_random_file "$REF" "$SIZE"
-    cp "$REF" "$SERVER_DATA/ref.dat"
-    cp "$REF" "$SERVER_DATA/fail_read.txt"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server faults.cfg
+
+    cp "$REF" "$SERVER_DATA/ref.dat"
+    cp "$REF" "$SERVER_DATA/fail_read.txt"
+
     cd "$BATS_TEST_TMPDIR"
     TARGET="/t${BATS_TEST_NUMBER}.dat"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "--xrate above --xrate-threshold completes the upload" {
@@ -56,6 +57,7 @@ setup() {
 }
 
 @test "--posc removes the local file of a download which fails" {
-    XRD_CPCHUNKSIZE=$CHUNK xrdcp --posc "$SERVER_URL//fail_read.txt" copy.dat || true
+    XRD_CPCHUNKSIZE=$CHUNK run ! xrdcp --posc "$SERVER_URL//fail_read.txt" copy.dat
+    assert_output --partial '[3007]'
     run ! test -e copy.dat
 }

@@ -22,11 +22,11 @@ setup_file() {
     export BEARER_TOKEN_FILE="$BATS_FILE_TMPDIR/token"
 
     start_collector monitor
-    local snippets=(http tls https-tpc tokens.cfg ztn curl-tpc.cfg monitor)
-    start_server src server "${snippets[@]}"
-    start_server dst server "${snippets[@]}"
+    local snippets=(http.cfg tls.cfg https-tpc.cfg tokens.cfg ztn.cfg curl-tpc.cfg monitor.cfg checksum.cfg)
+    start_server src "${snippets[@]}"
+    start_server dst "${snippets[@]}"
     start_collector firefly
-    preload start_server pmark server "${snippets[@]}" pmark.cfg
+    SETUP_PRELOAD=$(checkclose) start_server pmark "${snippets[@]}" pmark.cfg
 }
 
 teardown_file() {
@@ -40,19 +40,19 @@ setup() {
     make_random_file "$SRC_DATA$F" 100003
 }
 
-# Run the command with libcheckclose preloaded, if the build has it
-preload() {
+# The path of libcheckclose: CHECKCLOSE, which CTest sets, or the library in
+# the build directory. A missing library fails the setup, as the tests of
+# issue #2889 would pass without it.
+checkclose() {
     local lib
-    for lib in "$BINARY_DIR"/lib/libcheckclose.{so,dylib}; do
-        [[ -e "$lib" ]] || continue
-        if [[ "$lib" == *.so ]]; then
-            LD_PRELOAD="$lib" "$@"
-        else
-            DYLD_INSERT_LIBRARIES="$lib" "$@"
+    for lib in "${CHECKCLOSE:-}" "${BINARY_DIR:-}"/lib/libcheckclose.{so,dylib}; do
+        if [[ -n "$lib" && -e "$lib" ]]; then
+            echo "$lib"
+            return 0
         fi
-        return
     done
-    "$@"
+    echo "libcheckclose not found; set CHECKCLOSE to its path" >&2
+    return 1
 }
 
 # copy <pull|push> <source URL> <destination URL> [curl argument...]
@@ -220,9 +220,13 @@ server_checksum() {
     assert_output 400
 }
 
+# Earlier tests make HTTP copies, thus the test compares the count with the
+# one before its copy.
 @test "the g-stream counts an HTTP copy with the status 202" {
+    local base
+    base=$(gstream_base "$MONITOR_RECORDS" HTTP_COPY_202)
     copy pull "$SRC_HTTPS$F" "$DST_HTTPS$F"
-    run -0 wait_for 10 grep -qE '"HTTP_COPY_202":\{"count":[1-9]' "$MONITOR_RECORDS"
+    run -0 wait_for 10 gstream_above "$MONITOR_RECORDS" HTTP_COPY_202 "$base"
 }
 
 @test "a roots copy with the token in BEARER_TOKEN keeps the content" {

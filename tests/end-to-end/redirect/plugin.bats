@@ -2,7 +2,7 @@
 
 # The redirect plugin of xrootd (xrootd.redirlib), on the paths of HTTP TPC
 # and of the XRootD protocol, for redirects to a host and port and to a URL.
-# The tests share one server.
+# Each test has its own server.
 
 load ../setup/server.bash
 
@@ -10,18 +10,19 @@ setup_file() {
     require_plugin libXrdHttp
     require_plugin libXrdHttpTPC
     require_commands curl
-    start_server server server http http-tpc plugin.cfg
-    # the HTTP TPC handler asks the source with HEAD before the open
-    echo 'source contents' > "$SERVER_DATA/source.txt"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server http.cfg http-tpc.cfg plugin.cfg
+    # the HTTP TPC handler asks the source with HEAD before the open
+    echo 'source contents' > "$SERVER_DATA/source.txt"
+
     cd "$BATS_TEST_TMPDIR"
     echo 'upload payload' > upload.txt
+}
+
+teardown() {
+    stop_servers
 }
 
 # The response headers of an HTTP COPY with tpc.key in the URL of the

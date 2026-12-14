@@ -7,8 +7,8 @@ export XRD_HTTPCERTFILE="$CREDENTIALS/ca.pem"
 
 setup_file() {
 	require_plugin libXrdHttpTPC
-	start_server src server http http-tpc mirage-xattr.cfg
-	start_server dst server http http-tpc mirage-xattr.cfg
+	start_server src http.cfg http-tpc.cfg mirage-xattr.cfg
+	start_server dst http.cfg http-tpc.cfg mirage-xattr.cfg
 	head -c 1 /dev/zero | xrdcp - "$SRC_HTTP//file_normal"
 	xrdfs "$SRC_URL" truncate /file_normal 1048576
 	head -c 1 /dev/zero | xrdcp - "$SRC_HTTP//file_slow"

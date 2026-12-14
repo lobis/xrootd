@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
 
-# Transfers with several substreams and with many requests in flight. The
-# tests share one server, with the file /ref.dat on it.
+# Transfers with several substreams and with many requests in flight. Each
+# test has its own server, with the file /ref.dat on it.
 
 load ../setup/server.bash
 
 setup_file() {
-    start_server server server
-
     export REF="$BATS_FILE_TMPDIR/ref.dat"
     make_random_file "$REF" $(( 4 * 1024 * 1024 + 3 ))
-    cp "$REF" "$SERVER_DATA/ref.dat"
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server
+
+    cp "$REF" "$SERVER_DATA/ref.dat"
+
     cd "$BATS_TEST_TMPDIR"
     TARGET="/t${BATS_TEST_NUMBER}.dat"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "download with --streams 3 binds 3 substreams" {

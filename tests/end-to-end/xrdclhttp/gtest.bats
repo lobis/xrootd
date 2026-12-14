@@ -47,10 +47,6 @@ gtest() {
     gtest xrdcl-test
 }
 
-@test "CurlMoveFixture.RenameWithinEndpoint" {
-    gtest xrdcl-test
-}
-
 @test "CurlReadFixture.SerialTest" {
     gtest xrdcl-test
 }
@@ -129,4 +125,8 @@ gtest() {
 
 @test "CurlVectorFixture.WriteTestBinaryPayloadLooksLikeFraming" {
     gtest xrdcl-http-test
+}
+
+@test "CurlMoveFixture.RenameWithinEndpoint" {
+    gtest xrdcl-test
 }

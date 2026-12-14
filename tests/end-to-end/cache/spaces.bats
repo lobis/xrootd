@@ -11,6 +11,8 @@ setup_file() {
     export SPACES="$BATS_FILE_TMPDIR/spaces"
     mkdir -p "$SPACES/space-data" "$SPACES/space-meta"
     SPACES=$(cd "$SPACES" && pwd -P)
+    # a file in a space has the attribute XrdFrm.Pfn
+    require_xattr "$SPACES"
     start_cache spaces.cfg
 }
 

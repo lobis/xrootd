@@ -1,36 +1,34 @@
 #!/usr/bin/env bash
 
-# ZIP archives: listing and extraction of members, and append. The tests
-# share one server, with the archive /archive.zip on it, which has a stored
+# ZIP archives: listing and extraction of members, and append. Each test has
+# its own server, with the archive /archive.zip on it, which has a stored
 # member and a deflated member.
 
 load ../setup/server.bash
 
 setup_file() {
-    require_commands python3
-
-    start_server server server
+    require_commands zip unzip
 
     export MEMBERS="$BATS_FILE_TMPDIR"
-    printf 'stored content\n%.0s' {1..100} > "$MEMBERS/stored.txt"
-    printf 'deflated content\n%.0s' {1..1000} > "$MEMBERS/deflated.txt"
-
-    python3 - "$MEMBERS" "$SERVER_DATA/archive.zip" <<'PY'
-import sys, zipfile
-src, archive = sys.argv[1:]
-with zipfile.ZipFile(archive, 'w') as z:
-    z.write(f'{src}/stored.txt', 'stored.txt', compress_type=zipfile.ZIP_STORED)
-    z.write(f'{src}/deflated.txt', 'deflated.txt', compress_type=zipfile.ZIP_DEFLATED)
-PY
-}
-
-teardown_file() {
-    stop_servers
 }
 
 setup() {
+    start_server checksum.cfg checkpoint.cfg
+
+    printf 'stored content\n%.0s' {1..100} > "$MEMBERS/stored.txt"
+    printf 'deflated content\n%.0s' {1..1000} > "$MEMBERS/deflated.txt"
+
+    # zip -0 stores the member; zip deflates it by default
+    cd "$MEMBERS"
+    zip -q -0 "$SERVER_DATA/archive.zip" stored.txt
+    zip -q "$SERVER_DATA/archive.zip" deflated.txt
+
     cd "$BATS_TEST_TMPDIR"
     ARCHIVE="/t${BATS_TEST_NUMBER}.zip"
+}
+
+teardown() {
+    stop_servers
 }
 
 @test "ls -Z lists the members of an archive" {
@@ -69,6 +67,8 @@ setup() {
 }
 
 @test "--zip-append adds a file to an existing archive" {
+    # an append to an archive makes a checkpoint, in an extended attribute
+    require_xattr "$SERVER_DATA"
     xrdcp --zip-append "$MEMBERS/stored.txt" "$SERVER_URL/$ARCHIVE"
     xrdcp --zip-append "$MEMBERS/deflated.txt" "$SERVER_URL/$ARCHIVE"
     run -0 xrdfs "$SERVER_URL" ls -Z "$ARCHIVE"
@@ -76,6 +76,8 @@ setup() {
 }
 
 @test "a member which --zip-append added extracts unchanged" {
+    # an append to an archive makes a checkpoint, in an extended attribute
+    require_xattr "$SERVER_DATA"
     xrdcp --zip-append "$MEMBERS/stored.txt" "$SERVER_URL/$ARCHIVE"
     xrdcp --zip-append "$MEMBERS/deflated.txt" "$SERVER_URL/$ARCHIVE"
     xrdcp --zip deflated.txt "$SERVER_URL/$ARCHIVE" deflated.txt
@@ -83,14 +85,18 @@ setup() {
 }
 
 @test "an archive which --zip-append wrote is valid for another ZIP reader" {
+    # an append to an archive makes a checkpoint, in an extended attribute
+    require_xattr "$SERVER_DATA"
     xrdcp --zip-append "$MEMBERS/stored.txt" "$SERVER_URL/$ARCHIVE"
     xrdcp --zip-append "$MEMBERS/deflated.txt" "$SERVER_URL/$ARCHIVE"
-    run -0 python3 -m zipfile -t "$SERVER_DATA$ARCHIVE"
+    run -0 unzip -t "$SERVER_DATA$ARCHIVE"
 }
 
-# The status of one listing of the archive, for the concurrent listings below
+# The status of one listing of the archive, for the concurrent listings below.
+# The client logs only errors, as 2000 clients at the Debug level write tens
+# of MB to the client log of the test.
 list_archive() {
-    xrdfs "$SERVER_URL" ls -Z /archive.zip > /dev/null 2>&1
+    XRD_LOGLEVEL=Error xrdfs "$SERVER_URL" ls -Z /archive.zip > /dev/null 2>&1
     echo $?
 }
 
