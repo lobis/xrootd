@@ -570,8 +570,9 @@ http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
             bob = subprocess.run(
                 [xrdfs, 'prepare', '-s', f'{url}//a?authz=bob'],
                 env=self.env,
-                capture_output=True,
-                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                universal_newlines=True,
                 timeout=20,
             )
             self.assertEqual(bob.returncode, 0, bob.stderr)
