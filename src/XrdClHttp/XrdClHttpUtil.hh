@@ -81,6 +81,9 @@ std::string_view ltrim_view(const std::string_view &input_view);
 // Trim the left and right side of a string_view of whitespace
 std::string_view trim_view(const std::string_view &input_view);
 
+// Shared defaults for new and pooled handles. Explicit trust settings win.
+std::pair<std::string, std::string> DefaultCertificateAuthorities();
+
 // Apply the common XrdClHttp configuration to a curl handle.
 void ConfigureHandle(CURL *curl, bool verbose);
 
