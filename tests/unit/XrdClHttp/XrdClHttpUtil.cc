@@ -54,6 +54,15 @@ TEST(HeaderParserTest, RejectsInvalidResponseFieldNames)
   EXPECT_FALSE(parser.Parse("application/type: json\r\n"));
 }
 
+TEST(HeaderParserTest, RecognizesPropfindAfterACommaAndSpaceInAllow)
+{
+  XrdClHttp::HeaderParser parser;
+  ASSERT_TRUE(parser.Parse("HTTP/1.1 200 OK\r\n"));
+  ASSERT_TRUE(parser.Parse("Allow: MKCOL, PROPFIND, PUT\r\n"));
+  ASSERT_TRUE(parser.Parse("\r\n"));
+  EXPECT_TRUE(parser.GetAllowedVerbs().IsSet(XrdClHttp::VerbsCache::HttpVerb::kPROPFIND));
+}
+
 TEST(HeaderParserTest, ParsesSupportedDigestAlgorithms)
 {
   XrdClHttp::ChecksumInfo checksums;
@@ -192,4 +201,20 @@ TEST(UtilTest, InjectBearerTokenAddsTheTokenWhenZtnIsSelectedAndNoTokenIsGiven)
   headers.clear();
   XrdClHttp::InjectBearerToken(url, headers);
   EXPECT_TRUE(headers.empty());
+}
+
+TEST(UtilTest, TrimsEmptyAndWhitespaceOnlyValuesSafely)
+{
+  for (const auto value : {"", " ", "\t\r\n", "  \t  "}) {
+    EXPECT_TRUE(XrdClHttp::trim_view(value).empty());
+    EXPECT_TRUE(XrdClHttp::ltrim_view(value).empty());
+  }
+  EXPECT_EQ(XrdClHttp::trim_view(" \tvalue\r\n "), "value");
+  EXPECT_EQ(XrdClHttp::trim_view("value"), "value");
+}
+
+TEST(UtilTest, TrimmingPreservesNonAsciiBytes)
+{
+  EXPECT_EQ(XrdClHttp::trim_view(" \xff "), "\xff");
+  EXPECT_EQ(XrdClHttp::ltrim_view(" \xff "), "\xff ");
 }

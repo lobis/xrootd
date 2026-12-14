@@ -1,1 +1,1 @@
-add_unit_tests(SOURCES XrdSysStatx.cc)
+add_unit_tests(SOURCES XrdSysIOEvents.cc XrdSysStatx.cc XrdSysTimer.cc LIBRARIES XrdUtils)

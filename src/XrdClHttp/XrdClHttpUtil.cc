@@ -447,8 +447,7 @@ bool HeaderParser::Parse(const std::string &header_line)
         std::string_view val(header_value);
         while (!val.empty()) {
             auto found = val.find(',');
-            auto method = val.substr(0, found);
-            if (method == "PROPFIND") {
+            if (trim_view(val.substr(0, found)) == "PROPFIND") {
                 auto new_verbs = static_cast<unsigned>(m_allow_verbs) | static_cast<unsigned>(VerbsCache::HttpVerb::kPROPFIND);
                 m_allow_verbs = static_cast<VerbsCache::HttpVerb>(new_verbs);
             }
@@ -754,8 +753,8 @@ int DumpHeader(CURL *handle, curl_infotype type, char *data, size_t size, void *
 // Trim left and right side of a string_view for space characters
 std::string_view XrdClHttp::trim_view(const std::string_view &input_view) {
     auto view = XrdClHttp::ltrim_view(input_view);
-    for (size_t idx = 0; idx < input_view.size(); idx++) {
-        if (!isspace(view[view.size() - 1 - idx])) {
+    for (size_t idx = 0; idx < view.size(); idx++) {
+        if (!isspace(static_cast<unsigned char>(view[view.size() - 1 - idx]))) {
             return view.substr(0, view.size() - idx);
         }
     }
@@ -765,7 +764,7 @@ std::string_view XrdClHttp::trim_view(const std::string_view &input_view) {
 // Trim the left side of a string_view for space
 std::string_view XrdClHttp::ltrim_view(const std::string_view &input_view) {
     for (size_t idx = 0; idx < input_view.size(); idx++) {
-        if (!isspace(input_view[idx])) {
+        if (!isspace(static_cast<unsigned char>(input_view[idx]))) {
             return input_view.substr(idx);
         }
     }
@@ -1285,9 +1284,8 @@ CurlWorker::Run() {
         std::shared_ptr<CurlOptionsOp> options_op;
         CURL *options_handle = nullptr;
         try {
-            std::string modified_url;
             options_op = std::make_shared<CurlOptionsOp>(parent_handle, parent_op,
-                std::string(VerbsCache::GetUrlKey(target, modified_url)),
+                target,
                 m_logger, parent_op->GetConnCalloutFunc());
             options_handle = queue.GetHandle();
             if (!options_handle || !options_op->Setup(options_handle, *this)) {
