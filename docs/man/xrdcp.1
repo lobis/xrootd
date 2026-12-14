@@ -348,8 +348,8 @@ observed before execution skips all unstarted jobs when abort-on-failure is
 enabled. The aggregate exit status is the first genuine failure in input order,
 not a synthesized skipped-job status.
 .SH MACHINE OUTPUT
-Each JSON Lines record contains \fBjob\fR (one-based input index), credential-
-redacted \fBsource\fR and \fBtarget\fR, and \fBstate\fR:
+Each JSON Lines record contains \fBjob\fR (one-based input index),
+credential-redacted \fBsource\fR and \fBtarget\fR, and \fBstate\fR:
 \fIsucceeded\fR, \fIfailed\fR or \fIskipped\fR.
 \fBstatus\fR contains native \fBstatus\fR, \fBcode\fR, \fBerrNo\fR and
 \fBmessage\fR fields. These are XRootD status values, not a promised POSIX errno

@@ -550,6 +550,7 @@ namespace XrdCl
           path += fn;
           target.SetPath( path );
           props.Set( "target", target.GetURL() );
+          res->Set( "target", target.GetURL() );
         }
       }
 

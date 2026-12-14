@@ -235,6 +235,7 @@ TEST_F(CopyBatchTest, RepeatedPrepareKeepsDirectoryTargetStable)
   Configure(process, 1);
   ASSERT_TRUE(process.Prepare().IsOK());
   ASSERT_TRUE(process.Prepare().IsOK());
+  EXPECT_EQ(result.Get<std::string>("target"), "file://localhost" + target + "/input");
   EXPECT_TRUE(process.Run(nullptr).IsOK());
   EXPECT_EQ(access((target + "/input").c_str(), F_OK), 0);
 }
