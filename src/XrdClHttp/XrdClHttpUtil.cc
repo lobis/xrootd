@@ -53,6 +53,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cctype>
+#include <charconv>
 #include <cstdlib>
 #include <ctime>
 #include <sstream>
@@ -254,7 +255,8 @@ std::pair<uint16_t, uint32_t> XrdClHttp::HTTPStatusConvert(unsigned status) {
         case 451: // Unavailable For Legal Reasons
             return std::make_pair(XrdCl::errErrorResponse, kXR_Impossible);
         case 500: // Internal Server Error
-            return std::make_pair(XrdCl::errErrorResponse, kXR_ServerError);
+            // kXR_ServerError would report EFAULT to POSIX clients.
+            return std::make_pair(XrdCl::errErrorResponse, kXR_IOError);
         case 501: // Not Implemented
             return std::make_pair(XrdCl::errErrorResponse, kXR_Unsupported);
         case 502: // Bad Gateway
@@ -385,6 +387,7 @@ bool HeaderParser::Parse(const std::string &header_line)
 
     if (!m_recv_status_line) {
         m_recv_status_line = true;
+        m_unsatisfied_range_length.reset();
 
         std::stringstream ss(header_line);
         std::string item;
@@ -497,7 +500,20 @@ bool HeaderParser::Parse(const std::string &header_line)
         if (found == std::string::npos) {
             return false;
         }
+        m_unsatisfied_range_length.reset();
         auto incl_range = range_resp.substr(0, found);
+        if (incl_range == "*") {
+            if (m_status_code != 416) return false;
+            auto complete_length = range_resp.substr(found + 1);
+            uint64_t length;
+            auto result = std::from_chars(complete_length.data(),
+                complete_length.data() + complete_length.size(), length);
+            if (result.ec != std::errc() || result.ptr != complete_length.data() + complete_length.size()) {
+                return false;
+            }
+            m_unsatisfied_range_length = length;
+            return true;
+        }
         found = incl_range.find("-");
         if (found == std::string::npos) {
             return false;
@@ -754,8 +770,8 @@ int DumpHeader(CURL *handle, curl_infotype type, char *data, size_t size, void *
 // Trim left and right side of a string_view for space characters
 std::string_view XrdClHttp::trim_view(const std::string_view &input_view) {
     auto view = XrdClHttp::ltrim_view(input_view);
-    for (size_t idx = 0; idx < input_view.size(); idx++) {
-        if (!isspace(view[view.size() - 1 - idx])) {
+    for (size_t idx = 0; idx < view.size(); idx++) {
+        if (!isspace(static_cast<unsigned char>(view[view.size() - 1 - idx]))) {
             return view.substr(0, view.size() - idx);
         }
     }
@@ -765,7 +781,7 @@ std::string_view XrdClHttp::trim_view(const std::string_view &input_view) {
 // Trim the left side of a string_view for space
 std::string_view XrdClHttp::ltrim_view(const std::string_view &input_view) {
     for (size_t idx = 0; idx < input_view.size(); idx++) {
-        if (!isspace(input_view[idx])) {
+        if (!isspace(static_cast<unsigned char>(input_view[idx]))) {
             return input_view.substr(idx);
         }
     }
