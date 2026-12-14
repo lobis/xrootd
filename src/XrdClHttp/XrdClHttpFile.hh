@@ -44,8 +44,7 @@ class File final : public XrdCl::FilePlugIn {
 public:
     File(std::shared_ptr<XrdClHttp::HandlerQueue> queue, XrdCl::Log *log) :
         m_queue(queue),
-        m_logger(log),
-        m_default_put_handler(new PutDefaultHandler(*this))
+        m_logger(log)
     {}
 
     virtual ~File() noexcept;
@@ -175,6 +174,7 @@ private:
     // The flags used to open the file
     XrdCl::OpenFlags::Flags m_open_flags{XrdCl::OpenFlags::None};
 
+    std::string m_client_query; // Client-only authentication parameters.
     std::string m_url; // The URL as given to the Open() method.
     std::string m_last_url; // The last server the file was connected to after Open() (potentially after redirections)
     mutable std::string m_url_current; // The URL to use for future HTTP requests; may be the last URL plus additional query parameters.
@@ -235,6 +235,9 @@ private:
         XrdCl::ResponseHandler *m_active_handler;
         std::condition_variable m_cv;
         std::mutex m_mutex;
+        // The terminal HTTP result, distinct from an acknowledgement that one
+        // write buffer has been consumed. Protected by m_mutex.
+        std::unique_ptr<XrdCl::XRootDStatus> m_final_status;
         std::deque<std::tuple<std::variant<std::pair<const void *, size_t>, XrdCl::Buffer>, XrdCl::ResponseHandler*, struct timespec>> m_pending_writes;
 
         // Start the next pending write operation.
@@ -245,7 +248,7 @@ private:
     // The callback handler for the in-progress put operation.
     // This handler wraps the user-provided handler to ensure
     // that multiple writes are serialized.
-    std::atomic<PutResponseHandler *>m_put_handler{nullptr};
+    std::shared_ptr<PutResponseHandler> m_put_handler;
 
     // Ultimate length of the in-progress PUT operation
     off_t m_asize{-1};
@@ -254,16 +257,16 @@ private:
     // write requests
     class PutDefaultHandler : public XrdCl::ResponseHandler {
     public:
-        PutDefaultHandler(File &file) : m_logger(file.m_logger) {}
+        explicit PutDefaultHandler(const std::shared_ptr<PutResponseHandler> &handler)
+            : m_handler(handler) {}
 
         virtual void HandleResponse(XrdCl::XRootDStatus *status, XrdCl::AnyObject *response);
 
     private:
-        XrdCl::Log *m_logger{nullptr};
+        // The worker can report a timeout between writes after the file
+        // has been released. Avoid both a dangling File and an ownership cycle.
+        std::weak_ptr<PutResponseHandler> m_handler;
     };
-
-    // The default object for all put failures
-    std::shared_ptr<PutDefaultHandler> m_default_put_handler;
 
     // An in-progress GET operation
     //

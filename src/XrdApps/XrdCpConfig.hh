@@ -103,6 +103,11 @@ std::vector<std::string> HttpHeaders; // -> -H | --header settings, as given.
                                       //    XrdClHttp does all the parsing and
                                       //    validation of their contents.
 
+std::string JobsFile;                // JSONL manifest of exact file pairs
+std::string ChecksumMode;            // Explicit source/target/both verification
+bool        Json;                    // Emit terminal JSONL job results
+bool        AbortOnFailure;          // Stop admitting jobs after a failure
+
 static const uint64_t    OpCksum        =  'C';  // -adler -MD5 legacy -> DoCksrc
 static const uint64_t    DoCksrc        =  0x0000000000000001LL; // --cksum <type>:source
 static const uint64_t    DoCksum        =  0x0000000000000002LL; // --cksum <type>
@@ -217,6 +222,11 @@ static const uint64_t    DoTpcTokenFile    = 0x0000002000000000LL; // --tpc-toke
 
 static const uint64_t    DoTpcModePush     = 0x0000004000000000LL; // --tpc ... push ...
 
+static const uint64_t    OpJobsFile        = 0x16;
+static const uint64_t    OpJson            = 0x17;
+static const uint64_t    OpAbortOnFailure  = 0x18;
+static const uint64_t    OpChecksumMode    = 0x19;
+
 // Call Config with the parameters passed to main() to fill out this object. If
 // the method returns then no errors have been found. Otherwise, it exits.
 // The following options may be passed (largely to support legacy stuff):
@@ -282,5 +292,10 @@ static const int    dfltSrcs   = 12;
        char       **parmVal;
        int          parmCnt;
        int          isLcl;
+
+// The checksum options, which Config() processes after all other options.
+// Thus, it knows whether --server is set before it loads a checksum. CksVal
+// points into one of them, so they stay until the destructor.
+std::vector<std::string> CksArgs;
 };
 #endif

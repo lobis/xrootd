@@ -44,6 +44,8 @@
 #include <memory>
 #include <algorithm>
 #include <iterator>
+#include <map>
+#include <mutex>
 
 namespace
 {
@@ -177,6 +179,15 @@ namespace
 
      return '&';
    }
+  //----------------------------------------------------------------------------
+  // Get the opaque query with its delimiter, without parsing its contents.
+  //----------------------------------------------------------------------------
+  std::string PathQuery( const std::string &path )
+  {
+    const auto pos = path.find( '?' );
+    return pos == std::string::npos ? "" : path.substr( pos );
+  }
+
   //----------------------------------------------------------------------------
   // Filters out client specific CGI
   //----------------------------------------------------------------------------
@@ -497,6 +508,20 @@ namespace
       XrdCl::RequestSync   *pSync;
   };
 
+  bool SafeDirListName( const std::string &name, bool httpSource )
+  {
+    if( name.empty() || name == "." || name == ".." ||
+        name.find( '/' ) != std::string::npos ||
+        name.find( '?' ) != std::string::npos ||
+        ( httpSource && ( name.find( '\\' ) != std::string::npos ||
+                          name.find( '#' ) != std::string::npos ) ) )
+      return false;
+    for( unsigned char c : name )
+      if( c < 0x20 || c == 0x7f )
+        return false;
+    return true;
+  }
+
   //----------------------------------------------------------------------------
   // Recursive dirlist common context for all handlers
   //----------------------------------------------------------------------------
@@ -504,13 +529,25 @@ namespace
   {
       RecursiveDirListCtx( const XrdCl::URL &url, const std::string &path,
                            XrdCl::DirListFlags::Flags flags,
-                           XrdCl::ResponseHandler *handler, time_t expires ) :
+                           XrdCl::ResponseHandler *handler, time_t expires,
+                           const std::map<std::string, std::string> &properties ) :
                              finalst( 0 ), pending( 1 ),
                              dirList( new XrdCl::DirectoryList() ), expires( expires ),
                              handler( handler ), flags( flags ),
+                             httpSource( url.GetProtocol() == "http" ||
+                                         url.GetProtocol() == "https" ||
+                                         url.GetProtocol() == "dav" ||
+                                         url.GetProtocol() == "davs" ),
                              fs( new XrdCl::FileSystem( url ) )
       {
-        dirList->SetParentName( path );
+        for( const auto &property : properties )
+          fs->SetProperty( property.first, property.second );
+        auto query = path.find( '?' );
+        if( query != std::string::npos )
+          params = path.substr( query );
+        // Native recursive listings at / return names relative to the root.
+        const std::string parent = path.substr( 0, query );
+        dirList->SetParentName( !httpSource && parent == "/" ? "" : parent );
       }
 
       ~RecursiveDirListCtx()
@@ -526,13 +563,13 @@ namespace
 
         if( !finalst )
         {
-          finalst = st.IsOK() ? new XRootDStatus() : new XRootDStatus( st );
+          finalst = st.IsOK() && st.code != suPartial
+                    ? new XRootDStatus() : new XRootDStatus( st );
           return;
         }
 
-        // if they disagree set the status to partial
-        if( ( finalst->IsOK() && !st.IsOK() ) ||
-            ( !finalst->IsOK() && st.IsOK() ) )
+        // Preserve partial results and report a mix of successes and failures.
+        if( finalst->IsOK() != st.IsOK() || ( st.IsOK() && st.code == suPartial ) )
           *finalst = XRootDStatus( stOK, suPartial );
       }
 
@@ -542,8 +579,10 @@ namespace
       time_t                      expires;
       XrdCl::ResponseHandler     *handler;
       XrdCl::DirListFlags::Flags  flags;
+      bool                        httpSource;
       XrdCl::FileSystem          *fs;
       XrdSysMutex                 mtx;
+      std::string                 params;
   };
 
   //----------------------------------------------------------------------------
@@ -557,16 +596,18 @@ namespace
                                const std::string &path,
                                XrdCl::DirListFlags::Flags flags,
                                XrdCl::ResponseHandler *handler,
-                               time_t timeout )
+                               time_t timeout,
+                               const std::map<std::string, std::string> &properties )
       {
         time_t expires = 0;
         if( timeout )
           expires = ::time( 0 ) + timeout;
-        pCtx = new RecursiveDirListCtx( url, path, flags,
-                                        handler, expires );
+        pCtx = std::make_shared<RecursiveDirListCtx>( url, path, flags,
+                                                       handler, expires,
+                                                       properties );
       }
 
-      RecursiveDirListHandler( RecursiveDirListCtx *ctx ) : pCtx( ctx )
+      RecursiveDirListHandler( std::shared_ptr<RecursiveDirListCtx> ctx ) : pCtx( ctx )
       {
 
       }
@@ -595,10 +636,17 @@ namespace
           response->Get( dirList );
 
           std::string parent = pCtx->dirList->GetParentName();
+          const std::string &responseParent = dirList->GetParentName();
 
-          DirectoryList::Iterator itr;
-          for( itr = dirList->Begin(); itr != dirList->End(); ++itr )
+          for( auto itr = dirList->Begin(); itr != dirList->End(); ++itr )
           {
+            // A plugin can return a missing or unrelated parent. Never
+            // strip the requested prefix until we know it is present.
+            if( responseParent.compare( 0, parent.size(), parent ) != 0 )
+            {
+              pCtx->UpdateStatus( XRootDStatus( stError, errErrorResponse ) );
+              break;
+            }
             DirectoryList::ListEntry *entry = *itr;
             StatInfo *info = entry->GetStatInfo();
             if( !info )
@@ -609,7 +657,14 @@ namespace
               pCtx->UpdateStatus( XRootDStatus( stError, errNotSupported ) );
               continue;
             }
-            std::string path = dirList->GetParentName() + entry->GetName();
+            if( !SafeDirListName( entry->GetName(), pCtx->httpSource ) )
+            {
+              log->Error( FileMsg, "Unsafe directory entry in %s",
+                          responseParent.c_str() );
+              pCtx->UpdateStatus( XRootDStatus( stError, errErrorResponse ) );
+              continue;
+            }
+            std::string path = responseParent + entry->GetName();
 
             // add new entry to the result
             path = path.substr( parent.size() );
@@ -621,15 +676,11 @@ namespace
             // if it's a directory do a recursive call
             if( info->TestFlags( StatInfo::IsDir ) )
             {
-              // bump the pending counter
-              ++pCtx->pending;
               // switch of the recursive flag, we will
               // provide the respective handler ourself,
               // make sure that stat is on
               DirListFlags::Flags flags = ( pCtx->flags & (~DirListFlags::Recursive) )
                                           | DirListFlags::Stat;
-              // the recursive dir list handler
-              RecursiveDirListHandler *handler = new RecursiveDirListHandler( pCtx );
               // timeout
               time_t timeout = 0;
               if( pCtx->expires )
@@ -645,12 +696,17 @@ namespace
               }
               // send the request
               std::string child = parent + path;
-              XRootDStatus st = pCtx->fs->DirList( child, flags, handler, timeout );
+              auto handler = new RecursiveDirListHandler( pCtx );
+              ++pCtx->pending;
+              XRootDStatus st = pCtx->fs->DirList( child + pCtx->params,
+                                                  flags, handler, timeout );
               if( !st.IsOK() )
               {
                 log->Error( FileMsg, "Recursive directory list operation for %s failed: %s",
                             child.c_str(), st.ToString().c_str() );
                 pCtx->UpdateStatus( st );
+                --pCtx->pending;
+                delete handler;
                 continue;
               }
             }
@@ -666,9 +722,7 @@ namespace
           pCtx->handler->HandleResponse( pCtx->finalst, resp );
           pCtx->finalst = 0; // status is no longer owned by pCtx
 
-          // finalize the common context
           scoped.UnLock();
-          delete pCtx;
         }
         // if the user requested chunked response we give what we have to the user handler
         else if( status->IsOK() && ( pCtx->flags & DirListFlags::Chunked ) )
@@ -691,7 +745,7 @@ namespace
 
     private:
 
-      RecursiveDirListCtx *pCtx;
+      std::shared_ptr<RecursiveDirListCtx> pCtx;
   };
 
   //----------------------------------------------------------------------------
@@ -1026,6 +1080,8 @@ namespace XrdCl
     }
 
     std::shared_ptr<FileSystemData> fsdata;
+    std::mutex propertiesMutex;
+    std::map<std::string, std::string> properties;
   };
 
   //------------------------------------------------------------------------
@@ -1671,13 +1727,9 @@ namespace XrdCl
                                     ResponseHandler     *handler,
                                     time_t               timeout )
   {
-    if( pPlugIn )
-      return pPlugIn->DirList( path, flags, handler, timeout );
-
-    URL url = URL( path );
     std::string fPath = FilterXrdClCgi( path );
 
-    if( flags & DirListFlags::Zip )
+    if( !pPlugIn && ( flags & DirListFlags::Zip ) )
     {
       // stat the file to check if it is a directory or a file
       // the ZIP handler will take care of the rest
@@ -1688,6 +1740,39 @@ namespace XrdCl
       return st;
     }
 
+    std::unique_ptr<RecursiveDirListHandler> recursiveHandler;
+    std::unique_ptr<MergeDirListHandler> mergeHandler;
+    if( flags & DirListFlags::Recursive )
+    {
+      std::map<std::string, std::string> properties;
+      {
+        std::lock_guard<std::mutex> lock( pImpl->propertiesMutex );
+        properties = pImpl->properties;
+      }
+      recursiveHandler.reset( new RecursiveDirListHandler(
+          *pImpl->fsdata->pUrl, path, flags, handler, timeout, properties ) );
+      handler = recursiveHandler.get();
+      flags = ( flags & (~DirListFlags::Recursive) ) | DirListFlags::Stat;
+    }
+
+    if( flags & DirListFlags::Merge )
+    {
+      mergeHandler.reset( new MergeDirListHandler(
+          flags & DirListFlags::Chunked, handler ) );
+      handler = mergeHandler.get();
+    }
+
+    if( pPlugIn )
+    {
+      auto st = pPlugIn->DirList( path, flags, handler, timeout );
+      if( st.IsOK() )
+      {
+        recursiveHandler.release();
+        mergeHandler.release();
+      }
+      return st;
+    }
+
     Message           *msg;
     ClientDirlistRequest *req;
     MessageUtils::CreateRequest( msg, req, fPath.length() );
@@ -1695,17 +1780,11 @@ namespace XrdCl
     req->requestid  = kXR_dirlist;
     req->dlen       = fPath.length();
 
-    if( ( flags & DirListFlags::Stat ) || ( flags & DirListFlags::Recursive ) )
+    if( flags & DirListFlags::Stat )
       req->options[0] = kXR_dstat;
 
     if( ( flags & DirListFlags::Cksm ) )
       req->options[0] = kXR_dstat | kXR_dcksm;
-
-    if( flags & DirListFlags::Recursive )
-      handler = new RecursiveDirListHandler( *pImpl->fsdata->pUrl, url.GetPath(), flags, handler, timeout );
-
-    if( flags & DirListFlags::Merge )
-      handler = new MergeDirListHandler( flags & DirListFlags::Chunked, handler );
 
     msg->Append( fPath.c_str(), fPath.length(), 24 );
     MessageSendParams params; params.timeout = timeout;
@@ -1714,7 +1793,13 @@ namespace XrdCl
     MessageUtils::ProcessSendParams( params );
     XRootDTransport::SetDescription( msg );
 
-    return FileSystemData::Send( pImpl->fsdata, msg, handler, params );
+    auto st = FileSystemData::Send( pImpl->fsdata, msg, handler, params );
+    if( st.IsOK() )
+    {
+      recursiveHandler.release();
+      mergeHandler.release();
+    }
+    return st;
   }
 
   //----------------------------------------------------------------------------
@@ -1869,17 +1954,25 @@ namespace XrdCl
     if( response->GetSize() && response->At(0)->GetStatInfo() )
       return st;
 
+    // The response parent omits CGI parameters, which the child stats may need.
+    const std::string query = PathQuery( path );
     uint32_t quota = response->GetSize() <= 1024 ? response->GetSize() : 1024;
     RequestSync sync( response->GetSize(), quota );
     for( uint32_t i = 0; i < response->GetSize(); ++i )
     {
-      std::string fullPath = response->GetParentName()+response->At(i)->GetName();
-      ResponseHandler *handler = new DirListStatHandler( response, i, &sync );
-      st = Stat( fullPath, handler, timeout );
-      if( !st.IsOK() )
-      {
+      const auto &name = response->At(i)->GetName();
+      if( name.find( '?' ) != std::string::npos )
         sync.TaskDone( false );
-        delete handler;
+      else
+      {
+        std::string fullPath = response->GetParentName() + name + query;
+        ResponseHandler *handler = new DirListStatHandler( response, i, &sync );
+        const XRootDStatus statStatus = Stat( fullPath, handler, timeout );
+        if( !statStatus.IsOK() )
+        {
+          sync.TaskDone( false );
+          delete handler;
+        }
       }
       sync.WaitForQuota();
     }
@@ -1888,7 +1981,7 @@ namespace XrdCl
     if( sync.FailureCount() )
       return XRootDStatus( stOK, suPartial );
 
-    return XRootDStatus();
+    return st;
   }
 
   //----------------------------------------------------------------------------
@@ -2176,12 +2269,20 @@ namespace XrdCl
                                 const std::string &value )
   {
     if( pPlugIn )
-      return pPlugIn->SetProperty( name, value );
+    {
+      if( !pPlugIn->SetProperty( name, value ) )
+        return false;
+      std::lock_guard<std::mutex> lock( pImpl->propertiesMutex );
+      pImpl->properties[name] = value;
+      return true;
+    }
 
     if( name == "FollowRedirects" )
     {
       if( value == "true" ) pImpl->fsdata->pFollowRedirects = true;
       else pImpl->fsdata->pFollowRedirects = false;
+      std::lock_guard<std::mutex> lock( pImpl->propertiesMutex );
+      pImpl->properties[name] = value;
       return true;
     }
     return false;

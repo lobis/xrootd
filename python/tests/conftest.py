@@ -9,21 +9,42 @@ from pathlib import Path
 
 import pytest
 
+# Before its first login, the client finds the name of this host with a
+# reverse lookup of each address of this host. On macOS, a framework build of
+# Python runs as the app org.python.python, and an app needs the permission of
+# the user for the local network. Without it, macOS holds each reverse lookup
+# for 35 s, also for an address in /etc/hosts, thus a login takes about 105 s.
+# A GitHub runner has no user to give the permission. The client uses the
+# value of XRDNET_IDENTITY as the name of this host and does no lookup. The
+# programs which the tests start get it from this environment.
+
+os.environ.setdefault('XRDNET_IDENTITY', '127.0.0.1')
+
 # pytest already puts this directory at the front of sys.path before importing
 # conftest.py, but be explicit so the import below keeps working if the tests
 # are ever run with --import-mode=importlib.
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from env import SERVER_PORT, SERVER_URL, release_reserved_port
+from env import SERVER_PORT, SERVER_URL, release_reserved_port  # noqa: E402
+
+collect_ignore = []
+if sys.version_info < (3, 11):
+    collect_ignore = ['test_aio.py', 'test_aio_helpers.py',
+                      'test_asyncstream.py', 'test_fsspec.py',
+                      'test_fsspec_contracts.py']
 
 CONFIG = Path(__file__).resolve().parent / 'xrootd.cfg'
 
 # The remaining test modules do not talk to a server, so there is no point in
 # starting one for them.
 
-NEEDS_SERVER = {'test_copy.py', 'test_file.py', 'test_filesystem.py',
-                'test_glob.py', 'test_threads.py'}
+NEEDS_SERVER = {'test_aio.py', 'test_aio_helpers.py', 'test_asyncstream.py',
+                'test_copy.py', 'test_exit.py', 'test_file.py',
+                'test_filesystem.py', 'test_filesystem_helpers.py',
+                'test_fsspec.py', 'test_fsspec_contracts.py',
+                'test_glob.py', 'test_read_ranges.py', 'test_stream.py',
+                'test_threads.py'}
 
 TIMEOUT = 30
 
@@ -33,28 +54,47 @@ TIMEOUT = 30
 # the pipe closing tells it that pytest exited, however that happened. A
 # byte arriving first means the teardown ran and there is nothing to do;
 # end of file without one means the server is orphaned, and the watchdog
-# kills it and removes its directory.
+# kills it and removes its directory. The watchdog runs in its own session:
+# a signal to the process group of pytest, for example a SIGTERM or SIGKILL
+# when a job is cancelled, would otherwise also end the watchdog, and the
+# directory would stay under /tmp.
 
 WATCHDOG = """
-import os, shutil, signal, sys, time
+import os, shutil, signal, subprocess, sys, time
 
-pid, basedir = int(sys.argv[1]), sys.argv[2]
+pid, basedir, command = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
+
+# The server is not a child of the watchdog. After the end of the server, its
+# PID can belong to another process, thus compare the command line first. The
+# command line of a process which ended and was not reaped yet is empty.
+
+def is_server():
+    try:
+        with open('/proc/%d/cmdline' % pid, 'rb') as f:
+            args = f.read().split(b'\\0')[:-1]
+            return args == [os.fsencode(a) for a in command]
+    except OSError:
+        if os.path.isdir('/proc/self'):
+            return False
+    try:
+        ps = subprocess.run(['ps', '-ww', '-o', 'command=', '-p', str(pid)],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return ps.stdout.decode(errors='replace').strip() == ' '.join(command)
 
 if sys.stdin.buffer.read(1):
     sys.exit(0)
 
-try:
-    os.kill(pid, signal.SIGKILL)
-except OSError:
-    pass
+if is_server():
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 deadline = time.monotonic() + 10
 
-while time.monotonic() < deadline:
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        break
+while time.monotonic() < deadline and is_server():
     time.sleep(0.1)
 
 shutil.rmtree(basedir, ignore_errors=True)
@@ -65,7 +105,8 @@ shutil.rmtree(basedir, ignore_errors=True)
 def xrootd_server(request):
     """Run an XRootD server for the duration of the test session."""
 
-    collected = {os.path.basename(str(getattr(item, 'path', None) or item.fspath))
+    collected = {os.path.basename(str(getattr(item, 'path', None) or
+                                      item.fspath))
                  for item in request.session.items}
 
     if not collected & NEEDS_SERVER:
@@ -134,8 +175,9 @@ def xrootd_server(request):
 
     try:
         watchdog = subprocess.Popen([sys.executable, '-c', WATCHDOG,
-                                     str(server.pid), str(basedir)],
-                                    stdin=subprocess.PIPE)
+                                     str(server.pid), str(basedir)] + command,
+                                    stdin=subprocess.PIPE,
+                                    start_new_session=True)
     except Exception:
         server.kill()
         server.wait()
@@ -184,8 +226,9 @@ def wait_until_ready(server, xrdfs, logfile):
     # instead of failing, which would make every startup take seconds. Short
     # timeouts are safe precisely because each attempt is a fresh process.
 
-    environ = dict(os.environ, XRD_CONNECTIONWINDOW='3', XRD_CONNECTIONRETRY='2',
-                   XRD_REQUESTTIMEOUT='5', XRD_TIMEOUTRESOLUTION='1')
+    environ = dict(os.environ, XRD_CONNECTIONWINDOW='3',
+                   XRD_CONNECTIONRETRY='2', XRD_REQUESTTIMEOUT='5',
+                   XRD_TIMEOUTRESOLUTION='1')
 
     # Give the server a moment to bind its port, so that the first query
     # usually succeeds at once instead of waiting out a connection window.

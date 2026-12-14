@@ -15,7 +15,7 @@ License:	LGPL-3.0-or-later AND BSD-2-Clause AND BSD-3-Clause AND curl AND MIT AN
 URL:		https://xrootd.org
 
 %if !%{with git}
-Version:	6.2.1
+Version:	6.2.2
 Source0:	https://xrootd.web.cern.ch/download/v%{version}/%{name}-%{version}.tar.gz
 %else
 %define git_version %(tar xzf %{_sourcedir}/%{name}.tar.gz -O xrootd/VERSION)
@@ -77,6 +77,7 @@ BuildRequires:	python3-sphinx
 BuildRequires:	attr
 BuildRequires:	coreutils
 BuildRequires:	curl
+BuildRequires:	diffutils
 BuildRequires:	jq
 BuildRequires:	krb5-server
 BuildRequires:	krb5-workstation
@@ -84,6 +85,8 @@ BuildRequires:	openssl
 BuildRequires:	procps-ng
 BuildRequires:	python3-pytest
 BuildRequires:	sqlite
+BuildRequires:	unzip
+BuildRequires:	zip
 %if 0%{?fedora}
 BuildRequires:	util-linux-script
 %else
@@ -118,7 +121,7 @@ Group:		System Environment/Daemons
 Requires:	%{name}-libs%{?_isa} = %{epoch}:%{version}-%{release}
 Requires:	%{name}-client%{?_isa} = %{epoch}:%{version}-%{release}
 Requires:	%{name}-server-libs%{?_isa} = %{epoch}:%{version}-%{release}
-Requires:	expect
+Requires:	util-linux
 Requires:	logrotate
 %{?sysusers_requires_compat}
 %{?systemd_requires}
@@ -600,17 +603,20 @@ fi
 %files server-libs
 %{_libdir}/libXrdHttpUtils.so.*
 %{_libdir}/libXrdServer.so.*
+%{_libdir}/libXrdOfsPrepPersist.so.*
 # Plugins
 %{_libdir}/libXrdBlacklistDecision-6.so
 %{_libdir}/libXrdBwm-6.so
 %{_libdir}/libXrdCmsRedirectLocal-6.so
 %{_libdir}/libXrdFileCache-6.so
 %{_libdir}/libXrdHttp-6.so
+%{_libdir}/libXrdHttpTapeApi-6.so
 %{_libdir}/libXrdHttpTPC-6.so
 %{_libdir}/libXrdHttpCors-6.so
 %{_libdir}/libXrdMacaroons-6.so
 %{_libdir}/libXrdN2No2p-6.so
 %{_libdir}/libXrdOfsPrepGPI-6.so
+%{_libdir}/libXrdOfsPrepPersist-6.so
 %{_libdir}/libXrdOssArc-6.so
 %{_libdir}/libXrdOssCsi-6.so
 %{_libdir}/libXrdOssMirage-6.so
@@ -635,6 +641,7 @@ fi
 %{_includedir}/%{name}/XrdXrootd
 %{_libdir}/libXrdHttpUtils.so
 %{_libdir}/libXrdServer.so
+%{_libdir}/libXrdOfsPrepPersist.so
 
 %files private-devel
 %{_includedir}/%{name}/private
@@ -648,6 +655,7 @@ fi
 %{_bindir}/xrdcp
 %{_bindir}/xrdcrc32c
 %{_bindir}/xrdfs
+%{_bindir}/xrdtoken
 %{_bindir}/xrdgsiproxy
 %{_bindir}/xrdgsitest
 %{_bindir}/xrdmapc
@@ -657,6 +665,7 @@ fi
 %{_mandir}/man1/xrdcopy.1*
 %{_mandir}/man1/xrdcp.1*
 %{_mandir}/man1/xrdfs.1*
+%{_mandir}/man1/xrdtoken.1*
 %{_mandir}/man1/xrdgsiproxy.1*
 %{_mandir}/man1/xrdgsitest.1*
 %{_mandir}/man1/xrdmapc.1*
@@ -695,6 +704,9 @@ fi
 %endif
 
 %changelog
+
+* Mon Nov 30 2026 Guilherme Amadio <amadio@cern.ch> - 1:6.2.2-1
+- XRootD 6.2.2
 
 * Thu Oct 29 2026 Guilherme Amadio <amadio@cern.ch> - 1:6.2.1-1
 - XRootD 6.2.1

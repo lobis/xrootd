@@ -9,6 +9,7 @@ add_library(XrdCl SHARED
                                  XrdClConstants.hh
   XrdClEnv.cc                    XrdClEnv.hh
   XrdClDefaultEnv.cc             XrdClDefaultEnv.hh
+  XrdClRestricted.cc             XrdClRestricted.hh
   XrdClURL.cc                    XrdClURL.hh
   XrdClStatus.cc                 XrdClStatus.hh
   XrdClSocket.cc                 XrdClSocket.hh
@@ -17,6 +18,7 @@ add_library(XrdCl SHARED
   XrdClPollerFactory.cc          XrdClPollerFactory.hh
   XrdClPollerBuiltIn.cc          XrdClPollerBuiltIn.hh
   XrdClPostMaster.cc             XrdClPostMaster.hh
+                                 XrdClStopAtExit.hh
                                  XrdClPostMasterInterfaces.hh
   XrdClChannel.cc                XrdClChannel.hh
   XrdClStream.cc                 XrdClStream.hh
@@ -35,6 +37,7 @@ add_library(XrdCl SHARED
   XrdClFile.cc                   XrdClFile.hh
   XrdClFileStateHandler.cc       XrdClFileStateHandler.hh
   XrdClCopyProcess.cc            XrdClCopyProcess.hh
+  XrdClCopyChecksum.cc           XrdClCopyChecksum.hh
   XrdClClassicCopyJob.cc         XrdClClassicCopyJob.hh
   XrdClThirdPartyCopyJob.cc      XrdClThirdPartyCopyJob.hh
   XrdClThirdPartyCopyPlugIn.cc   XrdClThirdPartyCopyPlugIn.hh
@@ -200,7 +203,7 @@ if(NOT XRDCL_LIB_ONLY)
 
   install(CODE "
     execute_process(COMMAND ln -sf xrdcp xrdcopy
-      WORKING_DIRECTORY \$ENV{DESTDIR}/${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}
+      WORKING_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\"
     )
   ")
 endif()
